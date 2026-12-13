@@ -291,6 +291,7 @@ private fun NavHostController.navigateTab(route: Any) {
 @Composable
 private fun BottomBar(entry: NavBackStackEntry?, onSelect: (Tab) -> Unit) {
     val selected = TABS.indexOfFirst { t -> entry?.let(t.matches) == true }.coerceAtLeast(0)
+    val compact = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
     Box(
         Modifier.fillMaxWidth()
             .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.Transparent, Palette.Bg.copy(alpha = 0.9f))))
@@ -325,6 +326,7 @@ private fun BottomBar(entry: NavBackStackEntry?, onSelect: (Tab) -> Unit) {
                             .springClick(
                                 pressedScale = 0.9f, haptic = true, selected = active,
                                 role = androidx.compose.ui.semantics.Role.Tab,
+                                contentDescription = if (compact) t.label else null,
                                 focusRingColor = Palette.Text, focusShape = RoundedCornerShape(19.dp),
                             ) { onSelect(t) }
                             // Clickable/semantics mencakup seluruh tinggi tab (≥48 dp), padding di dalam.
@@ -334,7 +336,9 @@ private fun BottomBar(entry: NavBackStackEntry?, onSelect: (Tab) -> Unit) {
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                     ) {
                         Icon(t.icon, null, tint = if (active) Palette.Text else Palette.TextDim, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = s; scaleY = s })
-                        Text(t.label, style = MaterialTheme.typography.labelSmall, color = if (active) Palette.Text else Palette.TextDim, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        if (!compact) {
+                            Text(t.label, style = MaterialTheme.typography.labelSmall, color = if (active) Palette.Text else Palette.TextDim, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }

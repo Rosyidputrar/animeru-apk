@@ -52,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -133,6 +134,31 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     val listState = rememberLazyListState()
     // Tinggi top bar aktual (termasuk status bar) → tombol pause Hero tidak memakai magic 68 dp.
     var topBarPx by remember { mutableIntStateOf(0) }
+    // Hari ini dimiliki HomeScreen agar ticker + ON_RESUME bisa memicu reload saat re-entry.
+    var today by remember { mutableStateOf(Day.today()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            today = Day.today()
+        }
+    }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val now = Day.today()
+                today = now
+                // Re-entry setelah tengah malam: feed yang di-retain VM mungkin hari lama.
+                if (vm.feedDay != null && vm.feedDay != now) vm.load()
+            }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    // Hari berubah saat layar hidup, atau feed hari lama terdeteksi → reload sekali.
+    LaunchedEffect(today, vm.feedDay) {
+        if (vm.feedDay != null && vm.feedDay != today) vm.load()
+    }
 
     Box(Modifier.fillMaxSize().background(Palette.Bg)) {
         AnimatedContent(
@@ -147,7 +173,10 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                         HomeContent(
                             r.value, r.stale, cont, favs.map { it.animeId }.toSet(), listState, actions, vm::toggleFavorite,
                             topBarPx = topBarPx,
-                            onDayChanged = { vm.load() },
+                            today = today,
+                            feedDay = vm.feedDay,
+                            dayLoadFailed = vm.dayLoadFailed,
+                            onRetryDay = { vm.load() },
                         )
                     }
                 }
@@ -196,35 +225,33 @@ private fun HomeContent(
     a: HomeActions,
     toggleFav: (Anime, Boolean) -> Unit,
     topBarPx: Int,
-    onDayChanged: () -> Unit,
+    today: Day,
+    feedDay: Day?,
+    dayLoadFailed: Boolean,
+    onRetryDay: () -> Unit,
 ) {
-    // "Hari ini" bisa berganti tengah malam saat Beranda dibiarkan terbuka.
-    var today by remember { mutableStateOf(Day.today()) }
-    var pendingDay by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000)
-            val now = Day.today()
-            if (now != today && !pendingDay) {
-                // Jangan tampilkan daftar hari lama dengan label hari baru: sembunyikan rail
-                // sampai feed baru selesai dimuat.
-                pendingDay = true
-                onDayChanged()
-            }
-        }
-    }
-    LaunchedEffect(feed) {
-        if (pendingDay) {
-            today = Day.today()
-            pendingDay = false
-        }
-    }
+    val dayView = homeDayView(today, feedDay, dayLoadFailed)
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
         item(key = "hero", contentType = "hero") {
-            if (feed.spotlight.isNotEmpty()) Hero(feed.spotlight, favIds, a, toggleFav, listState, topBarPx)
+            // Hero/spotlight memakai data hari yang sama; jangan tampilkan versi kemarin.
+            if (dayView.railsVisible && feed.spotlight.isNotEmpty()) Hero(feed.spotlight, favIds, a, toggleFav, listState, topBarPx)
             else Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars).height(72.dp))
         }
         item(key = "stale") { StaleBanner(stale) }
+        if (!dayView.railsVisible) item(key = "day-status") {
+            RailSpacer()
+            if (dayView.errorVisible) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Gagal memuat jadwal hari ini.", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.weight(1f))
+                    PrimaryButton("Coba lagi", onRetryDay)
+                }
+            } else {
+                Text("Memuat jadwal hari ini…", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 20.dp))
+            }
+        }
         if (feed.promos.isNotEmpty()) item(key = "promo", contentType = "promo") { PromoStrip(feed.promos) }
         if (cont.isNotEmpty()) item(key = "cont", contentType = "cont") {
             RailSpacer()
@@ -232,7 +259,7 @@ private fun HomeContent(
             Spacer(Modifier.height(12.dp))
             ContinueRail(cont, a.resume)
         }
-        if (!pendingDay) rail("today", "Tayang Hari Ini", "Rilis ${today.label}", feed.today, a, onMore = a.openSchedule)
+        if (dayView.railsVisible) rail("today", "Tayang Hari Ini", "Rilis ${today.label}", feed.today, a, onMore = a.openSchedule)
         if (feed.hot.isNotEmpty()) item(key = "hot", contentType = "ranked") {
             RailSpacer()
             SectionHeader("Lagi Panas", subtitle = "10 teratas minggu ini", onMore = a.openExplore)
@@ -247,7 +274,7 @@ private fun HomeContent(
             Spacer(Modifier.height(12.dp))
             WideRail(feed.trailer, a)
         }
-        rail("waiting", "Segera Tayang", "Masuk daftar tunggu", feed.waiting, a, badge = "SEGERA")
+        if (dayView.railsVisible) rail("waiting", "Segera Tayang", "Masuk daftar tunggu", feed.waiting, a, badge = "SEGERA")
         rail("fyp", "Untukmu", null, feed.fyp, a)
         rail("random", "Acak Untukmu", "Tarik ke bawah untuk mengacak ulang", feed.random, a)
     }
@@ -417,8 +444,9 @@ private fun Hero(
     val pager = rememberPagerState { items.size }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val heroHeight = if (density.fontScale >= 1.5f) 700.dp else 560.dp
     // Top bar bisa tumbuh pada font 200%; posisi pause dihitung dari tinggi aktual + margin.
-    val pauseTop = if (topBarPx > 0) with(density) { topBarPx.toDp() } + 8.dp else 68.dp
+    val pauseTop = if (topBarPx > 0) with(density) { topBarPx.toDp() } + 8.dp else 0.dp
     val dragged by pager.interactionSource.collectIsDraggedAsState()
     val touchExploration = rememberTouchExplorationEnabled()
     val reducedMotion = rememberReducedMotion()
@@ -439,7 +467,7 @@ private fun Hero(
         }
     }
     Box(
-        Modifier.fillMaxWidth().height(560.dp)
+        Modifier.fillMaxWidth().height(heroHeight)
             .graphicsLayer {
                 // Parallax vertikal saat beranda digulir.
                 if (listState.firstVisibleItemIndex == 0) {
@@ -469,8 +497,13 @@ private fun Hero(
                         autoPlay = !autoPlay
                     }
                 },
-                // Di bawah top bar aktual (wordmark + tombol Cari), bukan offset magic 68 dp.
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = pauseTop, end = 12.dp),
+                // Di bawah top bar aktual (wordmark + tombol Cari); sebelum diukur, hormati status bar.
+                modifier = Modifier.align(Alignment.TopEnd)
+                    .then(
+                        if (topBarPx > 0) Modifier.padding(top = pauseTop)
+                        else Modifier.statusBarsPadding().padding(top = 68.dp)
+                    )
+                    .padding(end = 12.dp),
             )
         }
     }

@@ -166,9 +166,11 @@ fun ScheduleScreen(vm: ScheduleViewModel, openAnime: (Anime, String?) -> Unit) {
             delay(30_000)
             val now = Day.today()
             if (now != today) {
+                val wasOnToday = pager.currentPage == today.ordinal
                 today = now
                 vm.ensure(now)
-                if (!pager.isScrollInProgress && pager.currentPage != now.ordinal) {
+                // Jangan “menarik” user yang sengaja membuka hari lain.
+                if (wasOnToday && !pager.isScrollInProgress && pager.currentPage != now.ordinal) {
                     pager.animateScrollToPage(now.ordinal, animationSpec = Motion.gentle())
                 }
             }

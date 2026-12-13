@@ -157,6 +157,7 @@ fun LibraryScreen(vm: LibraryViewModel, a: LibraryActions) {
     val hist by vm.history.collectAsStateWithLifecycle()
     val dls by vm.downloads.collectAsStateWithLifecycle()
     val tabs = listOf("Favorit", "Riwayat", "Unduhan")
+    val compactTabs = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
     val pager = rememberPagerState { tabs.size }
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
@@ -210,8 +211,8 @@ fun LibraryScreen(vm: LibraryViewModel, a: LibraryActions) {
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                if (count > 0) "$t  $count" else t,
-                                style = MaterialTheme.typography.labelLarge,
+                                if (compactTabs) t else if (count > 0) "$t  $count" else t,
+                                style = if (compactTabs) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge,
                                 color = if (pager.currentPage == i) Palette.Text else Palette.TextDim,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -305,6 +306,7 @@ private fun DownloadRow(d: DownloadItem, onPlay: () -> Unit, onRemove: () -> Uni
             Spacer(Modifier.height(6.dp))
             when {
                 d.completed -> Text("Siap ditonton offline", style = MaterialTheme.typography.labelMedium, color = Palette.Success)
+                d.indexing -> Text("Menyiapkan…", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
                 d.missing -> Text("File tidak terdaftar — unduh ulang", style = MaterialTheme.typography.labelMedium, color = Palette.Danger)
                 d.failed -> Text("Gagal — ketuk ulang", style = MaterialTheme.typography.labelMedium, color = Palette.Danger)
                 else -> {
@@ -320,6 +322,7 @@ private fun DownloadRow(d: DownloadItem, onPlay: () -> Unit, onRemove: () -> Uni
             d.completed -> Box(Modifier.size(48.dp).springClick(pressedScale = 0.85f, onClick = onPlay).clip(CircleShape).background(Palette.AccentBrushDeep), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.PlayArrow, "Putar", tint = Color.White)
             }
+            d.indexing -> CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp)
             d.missing || d.failed || d.queued -> Box(
                 Modifier.heightIn(min = 48.dp).springClick(pressedScale = 0.9f, haptic = true, onClick = onRetry).padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,

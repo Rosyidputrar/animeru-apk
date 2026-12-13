@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.util.NotificationUtil
+import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.Cache
@@ -31,6 +32,19 @@ import kotlinx.coroutines.delay
 import java.io.File
 import java.util.concurrent.Executors
 
+/** Grace sebelum metadata tanpa entri Media3 disebut “hilang” (request baru masih indexing). */
+const val DOWNLOAD_INDEX_GRACE_MS = 3_000L
+
+internal fun downloadPendingIndex(inIndex: Boolean, createdAt: Long, now: Long, graceMs: Long = DOWNLOAD_INDEX_GRACE_MS): Boolean =
+    !inIndex && now >= createdAt && now - createdAt <= graceMs
+
+/** State Media3 yang berarti masih ada pekerjaan/antrean (STOPPED hanya bila tanpa stop reason). */
+@android.annotation.SuppressLint("UnsafeOptInUsageError")
+internal fun isUnfinishedDownload(state: Int, stopReason: Int): Boolean =
+    state == Download.STATE_QUEUED || state == Download.STATE_DOWNLOADING ||
+        state == Download.STATE_RESTARTING ||
+        (state == Download.STATE_STOPPED && stopReason == Download.STOP_REASON_NONE)
+
 data class DownloadItem(
     val meta: DownloadEntity,
     val state: Int,
@@ -38,11 +52,14 @@ data class DownloadItem(
     val bytes: Long,
     /** false = metadata Room ada tetapi tidak ada entri di DownloadIndex Media3 (baris yatim). */
     val inIndex: Boolean = true,
+    /** Request baru yang belum terlihat di index; jangan langsung tampilkan “hilang”. */
+    val pendingIndex: Boolean = false,
 ) {
     val completed get() = state == Download.STATE_COMPLETED
     val failed get() = state == Download.STATE_FAILED
     val queued get() = state == Download.STATE_QUEUED
-    val missing get() = !inIndex
+    val missing get() = !inIndex && !pendingIndex
+    val indexing get() = pendingIndex
     val active get() = state == Download.STATE_DOWNLOADING || state == Download.STATE_QUEUED || state == Download.STATE_RESTARTING
 }
 
@@ -54,8 +71,8 @@ class DownloadRepository(
     private val context: Context,
     private val dao: DownloadDao,
     upstream: DataSource.Factory,
+    private val dbProvider: DatabaseProvider = StandaloneDatabaseProvider(context),
 ) {
-    private val dbProvider = StandaloneDatabaseProvider(context)
     val cache: Cache = SimpleCache(File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads"), NoOpCacheEvictor(), dbProvider)
 
     val manager: DownloadManager = DownloadManager(context, dbProvider, cache, upstream, Executors.newFixedThreadPool(2)).apply {
@@ -102,10 +119,7 @@ class DownloadRepository(
     fun hasUnfinished(): Boolean = runCatching {
         manager.downloadIndex.getDownloads().use { c ->
             while (c.moveToNext()) {
-                val st = c.download.state
-                if (st == Download.STATE_QUEUED || st == Download.STATE_DOWNLOADING ||
-                    st == Download.STATE_RESTARTING || st == Download.STATE_STOPPED
-                ) return@use true
+                if (isUnfinishedDownload(c.download.state, c.download.stopReason)) return@use true
             }
             false
         }
@@ -133,14 +147,17 @@ class DownloadRepository(
     }.conflate()
 
     val items: Flow<List<DownloadItem>> = combine(dao.observeAll(), ticker) { metas, states ->
+        val now = System.currentTimeMillis()
         metas.map { m ->
             val d = states[m.episodeId]
+            val inIndex = d != null
             DownloadItem(
                 meta = m,
                 state = d?.state ?: Download.STATE_QUEUED,
                 percent = d?.percentDownloaded?.takeIf { it >= 0 } ?: 0f,
                 bytes = d?.bytesDownloaded ?: 0L,
-                inIndex = d != null,
+                inIndex = inIndex,
+                pendingIndex = downloadPendingIndex(inIndex, m.createdAt, now),
             )
         }
     }

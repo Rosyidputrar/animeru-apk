@@ -26,7 +26,7 @@
 
         <!--
           Inisialisasi WorkManager on-demand: Configuration.Provider di AnimeruuApp
-          (range job id 0..999) hanya dipakai bila initializer bawaan dihapus.
+          (range job id 0..1000, JOB_ID unduhan 1001) hanya dipakai bila initializer bawaan dihapus.
         -->
         <provider
             android:name="androidx.startup.InitializationProvider"

@@ -92,6 +92,8 @@ class SearchPagingTest {
         assertFalse(canAutoContinue(nextPage = 1, currentPage = 1, budgetLeft = 5))
         assertFalse(canAutoContinue(nextPage = 2, currentPage = 1, budgetLeft = 0))
         assertFalse(canAutoContinue(nextPage = null, currentPage = 1, budgetLeft = 5))
+        // Batch manual tidak boleh auto-chain.
+        assertFalse(canAutoContinue(nextPage = 2, currentPage = 1, budgetLeft = 5, allowAuto = false))
     }
 
     @Test fun safeNextPageRejectsVisitedAndCyclePages() {

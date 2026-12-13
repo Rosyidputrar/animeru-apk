@@ -30,8 +30,8 @@ internal class PagingBudget(val maxPages: Int = AUTO_PAGE_BUDGET) {
 }
 
 /** Lanjut otomatis hanya bila ada halaman baru, bukan halaman yang sama, dan budget tersisa. */
-internal fun canAutoContinue(nextPage: Int?, currentPage: Int, budgetLeft: Int): Boolean =
-    nextPage != null && nextPage != currentPage && budgetLeft > 0
+internal fun canAutoContinue(nextPage: Int?, currentPage: Int, budgetLeft: Int, allowAuto: Boolean = true): Boolean =
+    allowAuto && nextPage != null && nextPage != currentPage && budgetLeft > 0
 
 /**
  * `nextPage` aman: bukan halaman yang baru diambil, bukan halaman saat ini, dan belum pernah

@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.exoplayer.offline.DefaultDownloadIndex
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import coil.ImageLoader
@@ -109,12 +111,30 @@ class AppContainer(private val app: Application) {
     val mediaDataSource = OkHttpDataSource.Factory(mediaHttp)
     /** Setelan Wi‑Fi terakhir yang diketahui; dipakai saat DownloadManager dibuat belakangan. */
     @Volatile private var wifiOnlyDownloads = true
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
+    private fun createDownloadDbProvider(): StandaloneDatabaseProvider = StandaloneDatabaseProvider(app)
+    private val downloadDbProvider by lazy { createDownloadDbProvider() }
     private val downloadsLazy = lazy {
-        DownloadRepository(app, db.downloads(), mediaDataSource).also { it.setWifiOnly(wifiOnlyDownloads) }
+        DownloadRepository(app, db.downloads(), mediaDataSource, downloadDbProvider)
+            .also { it.setWifiOnly(wifiOnlyDownloads) }
     }
     /** DownloadManager diinisialisasi hanya saat benar-benar dibutuhkan. */
     val downloads: DownloadRepository get() = downloadsLazy.value
     private fun downloadsIfReady(): DownloadRepository? = if (downloadsLazy.isInitialized()) downloadsLazy.value else null
+
+    /**
+     * Cek antrean langsung dari DownloadIndex Media3 tanpa membangun DownloadManager/SimpleCache.
+     * Pengguna yang hanya punya unduhan COMPLETED tidak perlu menginisialisasi subsistem unduhan.
+     */
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
+    private fun hasUnfinishedInDownloadIndex(): Boolean = runCatching {
+        DefaultDownloadIndex(downloadDbProvider).getDownloads().use { c ->
+            while (c.moveToNext()) {
+                if (dev.animeruu.download.isUnfinishedDownload(c.download.state, c.download.stopReason)) return@use true
+            }
+            false
+        }
+    }.getOrDefault(false)
     val updates by lazy { dev.animeruu.update.UpdateManager(app, baseHttp, appScope) }
     val episodeWatch by lazy { dev.animeruu.feature.EpisodeWatch(app) }
     val introStore by lazy { dev.animeruu.feature.IntroStore(app) }
@@ -159,6 +179,8 @@ class AppContainer(private val app: Application) {
             wifiOnlyDownloads = s.wifiOnlyDownloads
             val hasRows = runCatching { db.downloads().count() }.getOrDefault(0) > 0
             if (!hasRows) return@launch
+            // Cek index dulu (tanpa SimpleCache/DownloadManager). Completed-only tidak init.
+            if (!runCatching { hasUnfinishedInDownloadIndex() }.getOrDefault(false)) return@launch
             // Konstruksi DownloadRepository bisa gagal (cache/DB terkunci) — jangan crash start.
             val repo = runCatching { downloads }.getOrNull() ?: return@launch
             runCatching {

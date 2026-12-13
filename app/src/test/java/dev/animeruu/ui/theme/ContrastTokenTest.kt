@@ -47,9 +47,16 @@ class ContrastTokenTest {
     }
 
     @Test fun metadataOnDarkScrimOverWhiteStillPasses() {
-        // Scrim Bg 72% di atas poster putih ≈ #39393C; chip memakai teks TextDim.
+        // Scrim Bg 80% di atas poster putih ≈ #39393C; chip memakai teks TextDim.
         val scrimOverWhite = WcagContrast.mix(WcagContrast.WHITE, PaletteHex.Bg, 0.80f)
         assertTrue(WcagContrast.ratio(PaletteHex.TextDim, scrimOverWhite) >= 4.5)
         assertTrue(WcagContrast.ratio(WcagContrast.WHITE, scrimOverWhite) >= 3.0)
+    }
+
+    @Test fun playerTopBandKeepsWhiteTextAbove45OnBrightFrame() {
+        // Band pemutar memakai hitam 82% solid di belakang judul/sub-judul.
+        val solidBand = WcagContrast.mix(WcagContrast.WHITE, PaletteHex.Bg, 0.82f)
+        val white = WcagContrast.ratio(WcagContrast.WHITE, solidBand)
+        assertTrue("putih/sub-judul band = $white", white >= 4.5)
     }
 }

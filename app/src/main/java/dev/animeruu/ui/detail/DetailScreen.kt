@@ -635,6 +635,7 @@ private fun EpisodeRow(
         val downloadDesc = when {
             dl == null -> "Unduh episode ${ep.numberLabel}"
             dl.completed -> "Terunduh"
+            dl.indexing -> "Menyiapkan unduhan"
             dl.missing -> "Unduhan hilang — unduh ulang"
             dl.failed -> "Gagal mengunduh — ketuk untuk ulang"
             else -> "Mengunduh ${"%.0f".format(dl.percent)}%"
@@ -715,8 +716,9 @@ private fun JumpSheet(latest: Double?, onDismiss: () -> Unit, onJump: (Double) -
                 val step = if (latest > 400) 100 else 50
                 val ranges = (0 until ((latest.toInt() - 1) / step + 1)).map { i -> (i * step + 1) to minOf((i + 1) * step, latest.toInt()) }
                 BoxWithConstraints {
-                    // Kolom adaptif: pada 320dp/200% cukup 2 kolom, di layar lebar 3–4.
-                    val columns = ((maxWidth + 8.dp) / 104.dp).toInt().coerceIn(2, 4)
+                    // Kolom adaptif: pada 320dp/200% paksa 2 kolom agar “950–1049” tidak ellipsis.
+                    val fontScale = LocalDensity.current.fontScale
+                    val columns = if (fontScale >= 1.5f) 2 else ((maxWidth + 8.dp) / 104.dp).toInt().coerceIn(2, 4)
                     val rows = (ranges.size + columns - 1) / columns
                     val gridHeight = (rows * 56).dp.coerceAtMost(320.dp)
                     LazyVerticalGrid(

@@ -135,13 +135,13 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
         state = state.copy(items = emptyList(), nextPage = 0, error = null, loading = true, stale = false, budgetExhausted = false)
         job = viewModelScope.launch {
             if (debounce) delay(380)
-            fetch(gen, 0)
+            fetch(gen, 0, allowAuto = true)
         }
     }
 
     /**
      * [manual] = pengguna menekan "Muat lagi"/"Coba lagi": beri budget baru dan izinkan
-     * halaman yang gagal diulang. [visited] tetap dihormati (hanya halaman sukses).
+     * halaman yang gagal diulang. Manual hanya memuat SATU batch; auto-chain dimatikan.
      */
     fun loadMore(manual: Boolean = false) {
         val s = state
@@ -159,10 +159,10 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
         }
         val gen = generation
         state = state.copy(loading = true, error = null)
-        job = viewModelScope.launch { fetch(gen, p) }
+        job = viewModelScope.launch { fetch(gen, p, allowAuto = !manual) }
     }
 
-    private suspend fun fetch(gen: Int, page: Int) {
+    private suspend fun fetch(gen: Int, page: Int, allowAuto: Boolean) {
         if (gen != generation) return
         // Hanya halaman yang PERNAH SUKSES yang dianggap visited; kegagalan harus bisa diulang.
         if (page in visited) {
@@ -179,7 +179,8 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
             val rawNext = if (r.hasNext) (r.nextPage ?: (page + 1)) else null
             // next == halaman yang baru diambil / halaman yang sudah sukses = tidak ada kemajuan.
             val next = dev.animeruu.data.repo.safeNextPage(rawNext, page, r.page, visited)
-            val exhausted = next != null && budget.exhausted
+            // Manual yang tidak menemukan hasil harus memunculkan tombol “Muat lagi” lagi.
+            val exhausted = next != null && (budget.exhausted || (!allowAuto && merged.isEmpty()))
             state = state.copy(
                 items = merged,
                 nextPage = next,
@@ -188,8 +189,8 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
                 budgetExhausted = exhausted,
             )
             // Filter q+genre bisa membuat satu halaman kosong; lanjutkan otomatis HANYA
-            // selama budget tersisa dan halaman tujuan belum pernah diambil.
-            if (merged.isEmpty() && dev.animeruu.data.repo.canAutoContinue(next, page, budget.left) && next !in visited) {
+            // selama budget tersisa, halaman tujuan belum diambil, dan ini bukan batch manual.
+            if (merged.isEmpty() && dev.animeruu.data.repo.canAutoContinue(next, page, budget.left, allowAuto) && next !in visited) {
                 loadMore()
             }
         } catch (t: Throwable) {

@@ -42,10 +42,12 @@ class LibraryRepository(private val db: AppDatabase) {
     suspend fun progress(episodeId: String) = db.history().progress(episodeId)
 
     suspend fun record(anime: Anime, episode: Episode, positionMs: Long, durationMs: Long) {
+        val thumb = episode.thumbUrl
+            ?: db.history().get(anime.id)?.takeIf { it.episodeId == episode.id }?.episodeThumb
         writeHistory(
             animeId = anime.id, episode = episode, positionMs = positionMs, durationMs = durationMs,
             animeTitle = anime.title, posterUrl = anime.posterUrl, coverUrl = anime.coverUrl,
-            isMovie = anime.kind == AnimeKind.MOVIE, episodeThumb = episode.thumbUrl,
+            isMovie = anime.kind == AnimeKind.MOVIE, episodeThumb = thumb,
         )
     }
 

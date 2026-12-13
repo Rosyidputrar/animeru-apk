@@ -101,6 +101,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -278,6 +279,8 @@ private fun VideoBox(
     var scrubbing by remember { mutableStateOf(false) }
     var interact by remember { mutableIntStateOf(0) }
     var zoom by remember { mutableStateOf(false) }
+    var topRowPx by remember { mutableIntStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
 
     DisposableEffect(p) {
         val l = object : Player.Listener {
@@ -369,14 +372,22 @@ private fun VideoBox(
         // Kontrol
         AnimatedVisibility(visible && !locked && vm.phase == PlayerPhase.Playing, enter = fadeIn(Motion.gentle()), exit = fadeOut(Motion.gentle())) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.6f), 0.3f to Color.Transparent, 0.7f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f)))) {
-                // Band scrim solid di belakang baris atas: judul/sub-judul tetap ≥4,5:1
-                // bahkan pada frame video putih (gradient penuh layar terlalu cepat pudar).
+                // Band scrim mengikuti tinggi baris atas aktual (font 100/200%). Bagian solid
+                // 82% pertama menjamin judul/sub-judul tetap ≥4,5:1 di atas frame putih.
+                val bandHeight = if (topRowPx > 0) with(density) { topRowPx.toDp() } + 24.dp else 120.dp
                 Box(
-                    Modifier.fillMaxWidth().height(96.dp)
-                        .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.82f), 1f to Color.Transparent))
+                    Modifier.fillMaxWidth().height(bandHeight)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.82f),
+                                0.82f to Color.Black.copy(alpha = 0.82f),
+                                1f to Color.Transparent,
+                            )
+                        )
                 )
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = if (fullscreen) 28.dp else 8.dp, vertical = if (fullscreen) 16.dp else 6.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = if (fullscreen) 28.dp else 8.dp, vertical = if (fullscreen) 16.dp else 6.dp)
+                        .onGloballyPositioned { topRowPx = it.size.height },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CtrlIcon(Icons.AutoMirrored.Rounded.ArrowBack, if (fullscreen) "Keluar layar penuh" else "Kembali", onBack)
@@ -616,13 +627,17 @@ private fun SeekBar(
 
 @Composable
 private fun EpisodeNavChip(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val compact = LocalDensity.current.fontScale >= 1.5f
     Row(
-        Modifier.heightIn(min = 48.dp).springClick { onClick() }.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = 12.dp),
+        Modifier.heightIn(min = 48.dp).springClick(contentDescription = label) { onClick() }
+            .clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = if (compact) 10.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White)
+        if (!compact) {
+            Spacer(Modifier.width(4.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White)
+        }
     }
 }
 
@@ -718,10 +733,11 @@ private fun InfoPanel(vm: PlayerViewModel, onSettings: () -> Unit) {
         if (vm.phase == PlayerPhase.Playing && vm.introMode != IntroMode.OFF) {
             var introPos by remember { mutableLongStateOf(vm.player.currentPosition.coerceAtLeast(0)) }
             val introDuration = vm.player.duration.takeIf { it > 0 } ?: 0L
-            LaunchedEffect(vm.introMode) {
+            LaunchedEffect(vm.introMode, vm.introSkipped, vm.phase) {
+                if (vm.phase != PlayerPhase.Playing || vm.introSkipped) return@LaunchedEffect
                 while (true) {
                     introPos = vm.player.currentPosition.coerceAtLeast(0)
-                    delay(500)
+                    delay(1_000)
                 }
             }
             val r = vm.intro
