@@ -91,8 +91,22 @@ class DownloadRepository(
     }
 
     /** Lanjutkan antrean yang tertunda (mis. setelah proses mati / reboot / tombol "Lanjutkan"). */
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
     fun resume() = DownloadService.sendResumeDownloads(context, AnimeruuDownloadService::class.java, false)
+
+    /** Ada unduhan yang belum terminal? Queued/berjalan/restarting/stopped. */
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
+    fun hasUnfinished(): Boolean = runCatching {
+        manager.downloadIndex.getDownloads().use { c ->
+            while (c.moveToNext()) {
+                val st = c.download.state
+                if (st == Download.STATE_QUEUED || st == Download.STATE_DOWNLOADING ||
+                    st == Download.STATE_RESTARTING || st == Download.STATE_STOPPED
+                ) return@use true
+            }
+            false
+        }
+    }.getOrDefault(false)
 
     /** Status unduhan berjalan diperbarui periodik (progress tidak dipancarkan listener). */
     private val ticker: Flow<Map<String, Download>> = flow {
@@ -144,7 +158,7 @@ class AnimeruuDownloadService : DownloadService(
         return mgr
     }
 
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
     override fun getScheduler(): Scheduler? = PlatformScheduler(this, JOB_ID)
 
     override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification {
@@ -159,7 +173,11 @@ class AnimeruuDownloadService : DownloadService(
     companion object {
         const val CHANNEL = "downloads"
         const val FOREGROUND_ID = 7
-        /** JobScheduler id untuk PlatformScheduler (Wi‑Fi/charging requirement). */
-        const val JOB_ID = 8
+        /**
+         * JobScheduler id untuk PlatformScheduler (Wi‑Fi/charging requirement).
+         * Di luar range WorkManager (dibatasi 0..999 di [AnimeruuApp.workManagerConfiguration])
+         * supaya kedua pemilik tidak saling mengganti job.
+         */
+        const val JOB_ID = 1000
     }
 }

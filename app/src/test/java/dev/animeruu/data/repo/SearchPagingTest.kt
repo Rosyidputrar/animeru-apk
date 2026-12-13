@@ -73,4 +73,24 @@ class SearchPagingTest {
         assertTrue(result.hasNext)
         assertEquals(2, result.nextPage)
     }
+
+    @Test fun budgetStopsChainAcrossCallsAndCanBeReset() {
+        val budget = PagingBudget(maxPages = 3)
+        budget.consume(2)
+        assertFalse(budget.exhausted)
+        assertEquals(1, budget.left)
+        budget.consume(1)
+        assertTrue(budget.exhausted)
+        assertEquals(0, budget.left)
+        budget.reset()
+        assertFalse(budget.exhausted)
+        assertEquals(3, budget.left)
+    }
+
+    @Test fun autoContinueStopsAtSamePageOrExhaustedBudget() {
+        assertTrue(canAutoContinue(nextPage = 2, currentPage = 1, budgetLeft = 5))
+        assertFalse(canAutoContinue(nextPage = 1, currentPage = 1, budgetLeft = 5))
+        assertFalse(canAutoContinue(nextPage = 2, currentPage = 1, budgetLeft = 0))
+        assertFalse(canAutoContinue(nextPage = null, currentPage = 1, budgetLeft = 5))
+    }
 }

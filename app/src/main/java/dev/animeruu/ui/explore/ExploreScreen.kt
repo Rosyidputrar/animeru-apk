@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -94,6 +95,8 @@ data class ExploreState(
     val loading: Boolean = false,
     val error: Throwable? = null,
     val stale: Boolean = false,
+    /** Budget auto-load per pencarian habis — sisanya menunggu aksi "Muat lagi". */
+    val budgetExhausted: Boolean = false,
 ) {
     val initialLoading get() = loading && items.isEmpty()
     val endReached get() = nextPage == null
@@ -105,6 +108,8 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
 
     private var job: Job? = null
     private var generation = 0
+    private var budget = dev.animeruu.data.repo.PagingBudget()
+    private val visited = mutableSetOf<Int>()
 
     init { reload(debounce = false) }
 
@@ -125,37 +130,60 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
     private fun reload(debounce: Boolean) {
         job?.cancel()
         val gen = ++generation
-        state = state.copy(items = emptyList(), nextPage = 0, error = null, loading = true, stale = false)
+        budget.reset()
+        visited.clear()
+        state = state.copy(items = emptyList(), nextPage = 0, error = null, loading = true, stale = false, budgetExhausted = false)
         job = viewModelScope.launch {
             if (debounce) delay(380)
             fetch(gen, 0)
         }
     }
 
-    fun loadMore() {
+    /**
+     * [manual] = pengguna menekan "Muat lagi": beri budget baru. Tanpa manual, auto-chain
+     * berhenti saat budget habis atau halaman tujuan sudah pernah diambil (loop server).
+     */
+    fun loadMore(manual: Boolean = false) {
         val s = state
         val p = s.nextPage ?: return
         if (s.loading || s.error != null && s.items.isEmpty()) return
+        if (!manual && (s.budgetExhausted || p in visited)) return
+        if (manual) {
+            budget.reset()
+            state = state.copy(budgetExhausted = false)
+        }
         val gen = generation
-        state = s.copy(loading = true, error = null)
+        state = state.copy(loading = true, error = null)
         job = viewModelScope.launch { fetch(gen, p) }
     }
 
     private suspend fun fetch(gen: Int, page: Int) {
+        if (!visited.add(page)) {
+            // Server mengirim nextPage berulang/berputar: hentikan auto-chain.
+            state = state.copy(loading = false, nextPage = null, budgetExhausted = false)
+            return
+        }
         try {
             val r = c.anime.search(state.query, state.genre, page)
             if (gen != generation) return
+            budget.consume((r.page - page + 1).coerceAtLeast(1))
             val merged = (state.items + r.items).distinctBy { it.id }
-            val next = if (r.hasNext) (r.nextPage ?: (page + 1)) else null
+            val rawNext = if (r.hasNext) (r.nextPage ?: (page + 1)) else null
+            // next == halaman yang baru diambil berarti tidak ada kemajuan → anggap habis.
+            val next = rawNext?.takeIf { it != r.page && it != page }
+            val exhausted = next != null && budget.exhausted
             state = state.copy(
                 items = merged,
                 nextPage = next,
                 loading = false,
                 stale = r.stale || state.stale,
+                budgetExhausted = exhausted,
             )
-            // Filter q+genre bisa membuat satu halaman kosong; lanjutkan otomatis sampai
-            // ada hasil atau server menyatakan habis, agar tidak muncul empty-state palsu.
-            if (merged.isEmpty() && next != null) loadMore()
+            // Filter q+genre bisa membuat satu halaman kosong; lanjutkan otomatis HANYA
+            // selama budget tersisa dan halaman tujuan belum pernah diambil.
+            if (merged.isEmpty() && dev.animeruu.data.repo.canAutoContinue(next, page, budget.left) && next !in visited) {
+                loadMore()
+            }
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
             if (gen != generation) return
@@ -198,6 +226,19 @@ fun ExploreScreen(vm: ExploreViewModel, openAnime: (Anime, String?) -> Unit, foc
                 }
                 // Jangan tampilkan "Tidak ada hasil" selama masih ada halaman berikutnya:
                 // hasil q+genre bisa saja baru muncul di halaman 2+.
+                s.items.isEmpty() && !s.loading && s.nextPage != null && s.budgetExhausted -> StateMessage(
+                    Icons.Rounded.SearchOff,
+                    "Belum ditemukan",
+                    buildString {
+                        append("Sudah memeriksa beberapa halaman")
+                        if (s.query.isNotBlank()) append(" untuk “${s.query.trim()}”")
+                        if (s.genre != null) append(" di genre ${s.genre}")
+                        append(". Lanjutkan untuk memeriksa halaman berikutnya.")
+                    },
+                    Modifier.padding(top = 40.dp),
+                    actionText = "Muat lagi",
+                    onAction = { vm.loadMore(manual = true) },
+                )
                 s.items.isEmpty() && !s.loading && s.nextPage == null -> StateMessage(
                     Icons.Rounded.SearchOff,
                     "Tidak ada hasil",
@@ -225,7 +266,7 @@ fun ExploreScreen(vm: ExploreViewModel, openAnime: (Anime, String?) -> Unit, foc
                             PosterCard(a, null, onClick = { focus.clearFocus(); openAnime(a, k) }, sharedKey = k, modifier = Modifier.animateItem(fadeInSpec = Motion.gentle(), placementSpec = Motion.snappy()))
                         }
                         item(span = { GridItemSpan(maxLineSpan) }, contentType = "footer") {
-                            Footer(s, vm::retry)
+                            Footer(s, vm::retry) { vm.loadMore(manual = true) }
                         }
                     }
                 }
@@ -235,7 +276,7 @@ fun ExploreScreen(vm: ExploreViewModel, openAnime: (Anime, String?) -> Unit, foc
 }
 
 @Composable
-private fun Footer(s: ExploreState, retry: () -> Unit) {
+private fun Footer(s: ExploreState, retry: () -> Unit, loadMore: () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
         when {
             s.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -244,6 +285,11 @@ private fun Footer(s: ExploreState, retry: () -> Unit) {
                 PrimaryButton("Muat lagi", retry)
             }
             s.loading -> CircularProgressIndicator(Modifier.size(26.dp), color = Palette.Accent, strokeWidth = 2.5.dp)
+            s.budgetExhausted -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Berhenti memeriksa otomatis", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton("Muat lagi", loadMore, icon = Icons.Rounded.Refresh)
+            }
             s.endReached && s.items.isNotEmpty() -> Text("— ${s.items.size} judul • sudah sampai ujung —", style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint)
         }
     }

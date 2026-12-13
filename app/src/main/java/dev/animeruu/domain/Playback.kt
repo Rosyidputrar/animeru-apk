@@ -9,8 +9,8 @@ object Playback {
     /** Posisi dianggap selesai saat mencapai 95% durasi. */
     const val COMPLETE_FRACTION = 0.95
 
-    /** Jangan tawarkan resume untuk sisa < 3 detik (terlalu dekat awal). */
-    const val RESUME_MIN_MS = 3_000L
+    /** Jangan tawarkan resume bila posisi ≤ 10 detik (terlalu dekat awal). */
+    const val RESUME_MIN_MS = 10_000L
 
     fun isComplete(positionMs: Long, durationMs: Long): Boolean =
         durationMs > 0 && positionMs >= durationMs * COMPLETE_FRACTION
@@ -25,4 +25,12 @@ object Playback {
      */
     fun resumeFrom(positionMs: Long, durationMs: Long): Long =
         if (positionMs > RESUME_MIN_MS && !isComplete(positionMs, durationMs)) positionMs else 0L
+
+    /** Episode bernomor terkecil yang lebih besar dari [current] — murni & bisa diuji JVM. */
+    fun nextEpisodeAfter(episodes: List<Episode>?, current: Double?): Episode? {
+        val n = current ?: return null
+        return episodes
+            ?.filter { (it.number ?: Double.MIN_VALUE) > n }
+            ?.minByOrNull { it.number ?: Double.MAX_VALUE }
+    }
 }

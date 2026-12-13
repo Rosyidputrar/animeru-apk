@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -128,7 +129,8 @@ class LibraryViewModel(private val c: AppContainer) : ViewModel() {
         job?.cancel()
     }
 
-    fun retryDownload(d: DownloadItem) = c.downloads.retry(d.meta)
+    /** Queued = cukup resume (requirements mungkin kini terpenuhi); failed = tambah ulang. */
+    fun retryDownload(d: DownloadItem) = if (d.queued) c.downloads.resume() else c.downloads.retry(d.meta)
 
     companion object {
         /** Sedikit lebih lama dari SnackbarDuration.Long (10 dtk). */
@@ -176,23 +178,29 @@ fun LibraryScreen(vm: LibraryViewModel, a: LibraryActions) {
             }
             Spacer(Modifier.height(16.dp))
             BoxWithConstraints(
-                Modifier.padding(horizontal = 20.dp).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
+                Modifier.padding(horizontal = 20.dp).fillMaxWidth().heightIn(min = 48.dp, max = 56.dp).clip(RoundedCornerShape(14.dp))
                     .background(Palette.Surface).border(0.5.dp, Palette.Stroke, RoundedCornerShape(14.dp)).padding(3.dp)
             ) {
                 val w = maxWidth / tabs.size
                 val x by animateDpAsState(w * (pager.currentPage + pager.currentPageOffsetFraction), Motion.snappy(), label = "tab")
                 // Selected state tidak boleh hanya warna: beri garis aksen ≥3:1.
-                Box(
-                    Modifier.offset(x = x).width(w).fillMaxHeight().clip(RoundedCornerShape(11.dp))
-                        .background(Palette.SurfaceHigher)
-                        .border(1.5.dp, Palette.Accent, RoundedCornerShape(11.dp))
-                )
-                Row(Modifier.fillMaxSize().selectableGroup()) {
+                // Indikator diukur dari ukuran induk yang sudah dibatasi (tidak ikut menentukan tinggi).
+                Box(Modifier.matchParentSize()) {
+                    Box(
+                        Modifier.offset { androidx.compose.ui.unit.IntOffset(x.roundToPx(), 0) }.width(w).fillMaxHeight().clip(RoundedCornerShape(11.dp))
+                            .background(Palette.SurfaceHigher)
+                            .border(1.5.dp, Palette.Accent, RoundedCornerShape(11.dp))
+                    )
+                }
+                Row(Modifier.fillMaxWidth().selectableGroup()) {
                     tabs.forEachIndexed { i, t ->
                         val count = when (i) { 0 -> favs.size; 1 -> hist.size; else -> dls.size }
                         Box(
-                            Modifier.weight(1f).fillMaxHeight()
-                                .springClick(haptic = true, selected = pager.currentPage == i, role = Role.Tab) {
+                            Modifier.weight(1f).padding(vertical = 6.dp)
+                                .springClick(
+                                    haptic = true, selected = pager.currentPage == i, role = Role.Tab,
+                                    focusRingColor = Palette.Text, focusShape = RoundedCornerShape(11.dp),
+                                ) {
                                     scope.launch { pager.animateScrollToPage(i, animationSpec = Motion.gentle()) }
                                 },
                             contentAlignment = Alignment.Center,
@@ -256,7 +264,7 @@ private fun HistoryRow(h: HistoryEntity, onPlay: () -> Unit, onRemove: () -> Uni
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {
-            AnimeArt(h.animeTitle, h.episodeThumb ?: h.coverUrl, ArtKind.COVER, Modifier.fillMaxSize())
+            AnimeArt(h.animeTitle, h.episodeThumb ?: h.coverUrl ?: h.posterUrl, ArtKind.COVER, Modifier.fillMaxSize())
             Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.4f)).padding(5.dp))
             if (h.durationMs > 0) {
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.25f)))
@@ -317,7 +325,7 @@ private fun DownloadRow(d: DownloadItem, onPlay: () -> Unit, onRemove: () -> Uni
                     Text(if (d.failed) "Ulangi" else "Lanjutkan", style = MaterialTheme.typography.labelMedium, color = if (d.failed) Palette.Text else Palette.Accent)
                 }
             }
-            d.active -> CircularProgressIndicator(Modifier.size(20.dp), color = Palette.Accent, strokeWidth = 2.dp)
+            d.active -> CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp)
             else -> Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.TextFaint)
         }
         Box(Modifier.size(48.dp).springClick(pressedScale = 0.85f, onClick = onRemove), contentAlignment = Alignment.Center) {

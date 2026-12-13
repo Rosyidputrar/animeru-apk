@@ -124,7 +124,8 @@ fun AnimeArt(
             Box(Modifier.fillMaxSize().shimmer(base = Color.Transparent, highlight = Color.White.copy(alpha = 0.06f)))
         }
         if (request != null) {
-            Image(painter, contentDescription = title, contentScale = contentScale, modifier = Modifier.fillMaxSize())
+            // Dekoratif: judul selalu ada sebagai teks di dekat poster; hindari pengumuman ganda.
+            Image(painter, contentDescription = null, contentScale = contentScale, modifier = Modifier.fillMaxSize())
         }
         overlay()
     }

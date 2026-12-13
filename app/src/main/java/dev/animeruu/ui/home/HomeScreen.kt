@@ -57,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -110,6 +111,7 @@ import dev.animeruu.ui.components.springClick
 import dev.animeruu.ui.theme.Motion
 import dev.animeruu.ui.theme.Palette
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
 data class HomeActions(
@@ -185,7 +187,15 @@ private fun HomeContent(
     a: HomeActions,
     toggleFav: (Anime, Boolean) -> Unit,
 ) {
-    val today = remember { Day.today() }
+    // "Hari ini" bisa berganti tengah malam saat Beranda dibiarkan terbuka.
+    var today by remember { mutableStateOf(Day.today()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            val now = Day.today()
+            if (now != today) today = now
+        }
+    }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
         item(key = "hero", contentType = "hero") {
             if (feed.spotlight.isNotEmpty()) Hero(feed.spotlight, favIds, a, toggleFav, listState)
@@ -295,7 +305,7 @@ private fun WideRail(items: List<Anime>, a: HomeActions) {
                     if (anime.trailerUrl != null) {
                         GlassIconButton(
                             Icons.Rounded.PlayArrow, "Putar trailer", { runCatching { uri.openUri(anime.trailerUrl) } },
-                            Modifier.align(Alignment.Center), size = 48.dp,
+                            Modifier.align(Alignment.Center),
                         )
                     }
                 }
@@ -313,7 +323,7 @@ private fun ContinueRail(items: List<HistoryEntity>, onResume: (HistoryEntity) -
         items(items, key = { it.animeId }) { h ->
             Column(Modifier.width(232.dp).springClick { onResume(h) }) {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(CardShape).border(0.5.dp, Palette.Stroke, CardShape)) {
-                    AnimeArt(h.animeTitle, h.episodeThumb ?: h.coverUrl, ArtKind.COVER, Modifier.fillMaxSize())
+                    AnimeArt(h.animeTitle, h.episodeThumb ?: h.coverUrl ?: h.posterUrl, ArtKind.COVER, Modifier.fillMaxSize())
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f))))
                     Icon(
                         Icons.Rounded.PlayArrow, null, tint = Color.White,
@@ -381,6 +391,7 @@ private fun Hero(
     listState: LazyListState,
 ) {
     val pager = rememberPagerState { items.size }
+    val scope = rememberCoroutineScope()
     val dragged by pager.interactionSource.collectIsDraggedAsState()
     val touchExploration = rememberTouchExplorationEnabled()
     val reducedMotion = rememberReducedMotion()
@@ -421,13 +432,18 @@ private fun Hero(
                 if (running) "Jeda tayangan otomatis" else "Mulai tayangan otomatis",
                 onClick = {
                     if (finishedRound) {
-                        finishedRound = false
-                        autoPlay = true
+                        // Mulai lintasan baru dari halaman pertama; jangan biarkan pager di tengah.
+                        scope.launch {
+                            pager.scrollToPage(0)
+                            finishedRound = false
+                            autoPlay = true
+                        }
                     } else {
                         autoPlay = !autoPlay
                     }
                 },
-                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp),
+                // Di bawah top bar (wordmark + tombol Cari), agar tidak tertutup/di-tap sebagai Cari.
+                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 68.dp, end = 12.dp),
             )
         }
     }
@@ -465,7 +481,7 @@ private fun HeroPage(anime: Anime, page: Int, pager: PagerState, fav: Boolean, a
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    MetaChip(if (anime.countdown != null || anime.nextAirAt != null) "TAYANG HARI INI" else "SOROTAN", icon = Icons.Rounded.Whatshot, tint = Palette.Accent)
+                    MetaChip(if (anime.countdown != null || anime.nextAirAt != null) "TAYANG HARI INI" else "SOROTAN", icon = Icons.Rounded.Whatshot, tint = Palette.Text)
                     Spacer(Modifier.height(8.dp))
                     Text(anime.title, style = MaterialTheme.typography.headlineSmall, color = Palette.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(4.dp))

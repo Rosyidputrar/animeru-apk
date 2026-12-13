@@ -9,7 +9,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -25,6 +24,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -40,12 +40,12 @@ import dev.animeruu.ui.theme.Palette
  * memantul kembali saat dilepas. Skala dibaca di fase draw (graphicsLayer) → tanpa
  * rekomposisi per frame.
  *
- * Dibangun di atas [clickable]/[combinedClickable]/[selectable] supaya mendapat:
+ * Dibangun di atas [clickable]/[selectable] supaya mendapat:
  * - satu node semantik dengan nama dari teks/ikon anak (`semantics(mergeDescendants)`),
  * - fokus keyboard/D-pad/switch dan aksi onClick yang benar,
  * - state `selected` untuk tab/pil/toggle (bila [selected] tidak null),
  * - state `disabled` saat [enabled] false,
- * - indikator fokus 2dp saat difokus keyboard.
+ * - indikator fokus 2dp saat difokus keyboard (bentuk & warna bisa disesuaikan).
  */
 fun Modifier.springClick(
     pressedScale: Float = 0.955f,
@@ -56,7 +56,10 @@ fun Modifier.springClick(
     role: Role? = Role.Button,
     /** Diperlukan untuk ikon tanpa teks di dalamnya. Teks anak tetap digabung otomatis. */
     contentDescription: String? = null,
-    onLongClick: (() -> Unit)? = null,
+    /** Warna cincin fokus; tab yang latarnya gelap memakai [Palette.Text] agar tetap ≥3:1. */
+    focusRingColor: Color = Palette.Accent,
+    /** Bentuk cincin fokus; lingkaran/pill memakai CircleShape, bukan kotak radius 12. */
+    focusShape: Shape = RoundedCornerShape(12.dp),
     onClick: () -> Unit,
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
@@ -67,7 +70,6 @@ fun Modifier.springClick(
         scale.animateTo(if (pressed && enabled) pressedScale else 1f, Motion.press())
     }
     val click by rememberUpdatedState(onClick)
-    val long by rememberUpdatedState(onLongClick)
     val hf = LocalHapticFeedback.current
 
     fun fire() {
@@ -83,19 +85,6 @@ fun Modifier.springClick(
             indication = null,
             enabled = enabled,
             role = role ?: Role.Tab,
-            onClick = { fire() },
-        )
-        onLongClick != null -> Modifier.combinedClickable(
-            interactionSource = interaction,
-            indication = null,
-            enabled = enabled,
-            role = role,
-            onLongClick = {
-                if (enabled) {
-                    hf.performHapticFeedback(HapticFeedbackType.LongPress)
-                    long?.invoke()
-                }
-            },
             onClick = { fire() },
         )
         else -> Modifier.clickable(
@@ -115,7 +104,7 @@ fun Modifier.springClick(
         .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .then(
             if (focused && enabled) {
-                Modifier.border(2.dp, Palette.Accent, RoundedCornerShape(12.dp))
+                Modifier.border(2.dp, focusRingColor, focusShape)
             } else {
                 Modifier
             }

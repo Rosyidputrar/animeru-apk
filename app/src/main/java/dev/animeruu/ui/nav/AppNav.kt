@@ -152,14 +152,23 @@ fun AnimeruuApp() {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as Application
 
-    val openAnime: (Anime, String?) -> Unit = { a, k -> nav.navigate(DetailRoute(a.id, k)) }
+    // Double-tap poster/Play tidak boleh menumpuk Detail/Player. Debounce 350 ms.
+    val lastNav = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    fun runOnce(block: () -> Unit) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastNav.longValue < 350L) return
+        lastNav.longValue = now
+        block()
+    }
+
+    val openAnime: (Anime, String?) -> Unit = { a, k ->
+        runOnce { nav.navigate(DetailRoute(a.id, k)) }
+    }
     val play: (String, String) -> Unit = { animeId, epId ->
-        nav.navigate(PlayerRoute(animeId, epId)) {
-            // Detail bisa berada di atas Player lama: buang Player itu (inclusive) supaya
-            // hanya ada satu PlayerViewModel/ExoPlayer/MediaSession yang hidup.
-            popUpTo<PlayerRoute> { inclusive = true }
-            launchSingleTop = true
-        }
+        // Navigation 2.8 me-reuse destination Player yang sudah top (singleTop) dan guard
+        // debounce menutup tap ganda. JANGAN popUpTo<PlayerRoute> di sini: Detail tempat
+        // "Putar" ditekan harus tetap di bawah Player agar Back kembali ke Detail.
+        runOnce { nav.navigate(PlayerRoute(animeId, epId)) { launchSingleTop = true } }
     }
 
     // Izin notifikasi (Android 13+) diminta saat relevan — sekali, di awal sesi.
@@ -180,9 +189,17 @@ fun AnimeruuApp() {
     androidx.compose.runtime.LaunchedEffect(openReq) {
         val id = openReq ?: return@LaunchedEffect
         ctx.container.openAnimeRequest.value = null
-        // Jangan tinggalkan audio hantu: PlayerScreen keluar komposisi saat Detail didorong.
-        if (entry?.destination?.hasRoute<PlayerRoute>() == true) {
+        // Player di top: pop dulu (bukan tumpuk Detail di atasnya), supaya Play dari Detail
+        // menghasilkan Detail → Player dan Back kembali ke Detail. pause+save terjadi di onDispose.
+        if (nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true) {
             dev.animeruu.playback.PlaybackSessions.current?.player?.pause()
+            nav.popBackStack()
+        }
+        // Notifikasi anime B saat Detail anime A terbuka: ganti Detail lama, jangan no-op.
+        val cur = nav.currentBackStackEntry
+        if (cur?.destination?.hasRoute<DetailRoute>() == true) {
+            val curId = runCatching { cur.toRoute<DetailRoute>().id }.getOrNull()
+            if (curId != id) nav.popBackStack()
         }
         nav.navigate(DetailRoute(id)) { launchSingleTop = true }
     }
@@ -279,7 +296,9 @@ private fun BottomBar(entry: NavBackStackEntry?, onSelect: (Tab) -> Unit) {
             .padding(horizontal = 20.dp, vertical = 10.dp)
     ) {
         BoxWithConstraints(
-            Modifier.fillMaxWidth().heightIn(min = 64.dp)
+            // Tinggi TERBATAS: min 64 untuk sentuh, max 80 agar font 200% tidak membuat
+            // bar mengisi layar (fillMaxSize/fillMaxHeight di anak tidak boleh ikut mengukur).
+            Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 80.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(Palette.SurfaceHigh.copy(alpha = 0.96f))
                 .border(0.5.dp, Palette.StrokeStrong, RoundedCornerShape(24.dp))
@@ -287,18 +306,29 @@ private fun BottomBar(entry: NavBackStackEntry?, onSelect: (Tab) -> Unit) {
         ) {
             val w = maxWidth / TABS.size
             val x by animateDpAsState(w * selected, Motion.snappy(), label = "tabx")
-            Box(Modifier.offset(x = x).width(w).fillMaxHeight().clip(RoundedCornerShape(19.dp)).background(Palette.AccentBrushDeep).graphicsLayer { alpha = 0.95f })
-            Row(Modifier.fillMaxSize().selectableGroup()) {
+            // Indikator mengikuti ukuran induk yang sudah dibatasi, tidak menentukannya.
+            Box(Modifier.matchParentSize()) {
+                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.roundToPx(), 0) }.width(w).fillMaxHeight()
+                        .clip(RoundedCornerShape(19.dp)).background(Palette.AccentBrushDeep)
+                        .border(1.5.dp, Palette.Accent, RoundedCornerShape(19.dp))
+                        .graphicsLayer { alpha = 0.95f }
+                )
+            }
+            Row(Modifier.fillMaxWidth().selectableGroup()) {
                 TABS.forEachIndexed { i, t ->
                     val active = i == selected
                     val s by animateFloatAsState(if (active) 1f else 0.92f, Motion.press(), label = "s")
                     Column(
-                        Modifier.weight(1f).fillMaxHeight()
-                            .springClick(pressedScale = 0.9f, haptic = true, selected = active, role = androidx.compose.ui.semantics.Role.Tab) { onSelect(t) },
+                        Modifier.weight(1f).padding(vertical = 10.dp)
+                            .springClick(
+                                pressedScale = 0.9f, haptic = true, selected = active,
+                                role = androidx.compose.ui.semantics.Role.Tab,
+                                focusRingColor = Palette.Text, focusShape = RoundedCornerShape(19.dp),
+                            ) { onSelect(t) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                     ) {
-                        Icon(t.icon, t.label, tint = if (active) Palette.Text else Palette.TextDim, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = s; scaleY = s })
+                        Icon(t.icon, null, tint = if (active) Palette.Text else Palette.TextDim, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = s; scaleY = s })
                         Text(t.label, style = MaterialTheme.typography.labelSmall, color = if (active) Palette.Text else Palette.TextDim, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                 }

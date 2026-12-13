@@ -48,7 +48,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -56,6 +55,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Share
@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -327,14 +328,13 @@ private fun Actions(
     Column(Modifier.padding(horizontal = 20.dp).padding(top = 20.dp)) {
         val lead = d?.leadEpisode
         val completed = history != null && Playback.isComplete(history.positionMs, history.durationMs)
-        val nextEp = if (history != null && !history.isMovie && completed) {
-            vm.nextEpisodeAfter(history.episodeLabel.toDoubleOrNull())
-        } else null
+        val nextEp = vm.nextEpisode
         val (label, target) = when {
             nextEp != null -> "Lanjutkan Ep ${nextEp.numberLabel}" to nextEp.id
             history != null -> {
                 val replay = completed && !history.isMovie && anime.kind != AnimeKind.MOVIE
-                (if (anime.kind == AnimeKind.MOVIE) "Lanjutkan Film" else if (replay) "Tonton ulang Ep ${history.episodeLabel}" else "Lanjutkan Ep ${history.episodeLabel}") to history.episodeId
+                val movieLabel = if (completed) "Tonton ulang Film" else "Lanjutkan Film"
+                (if (anime.kind == AnimeKind.MOVIE) movieLabel else if (replay) "Tonton ulang Ep ${history.episodeLabel}" else "Lanjutkan Ep ${history.episodeLabel}") to history.episodeId
             }
             anime.kind == AnimeKind.MOVIE -> "Putar Film" to lead?.id
             lead != null -> "Mulai Ep ${lead.numberLabel}" to lead.id
@@ -374,7 +374,7 @@ private fun SquareAction(icon: androidx.compose.ui.graphics.vector.ImageVector, 
             .clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).border(0.5.dp, Palette.Stroke, RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        if (progress != null) CircularProgressIndicator(progress = { progress / 100f }, Modifier.size(34.dp), color = Palette.Accent, strokeWidth = 2.dp, trackColor = Palette.SurfaceHigher)
+        if (progress != null) CircularProgressIndicator(progress = { progress / 100f }, Modifier.size(34.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp, trackColor = Palette.SurfaceHigher)
         Icon(icon, desc, tint = tint, modifier = Modifier.size(22.dp))
     }
 }
@@ -392,7 +392,7 @@ private fun Info(anime: Anime, d: AnimeDetail?, vm: DetailViewModel, a: DetailAc
         if (anime.genres.isNotEmpty()) {
             Spacer(Modifier.height(18.dp))
             LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup()) {
-                items(anime.genres) { g -> Pill(g, false, { a.openGenre(g) }) }
+                items(anime.genres) { g -> Pill(g, false, { a.openGenre(g) }, selectable = false) }
             }
         }
         // Sinopsis
@@ -538,7 +538,10 @@ private fun OrderToggle(order: EpisodeOrder, enabled: Boolean, onChange: (Episod
             listOf(EpisodeOrder.NEWEST to "Terbaru", EpisodeOrder.OLDEST to "Dari awal").forEach { (o, l) ->
                 Box(
                     Modifier.weight(1f).fillMaxHeight()
-                        .springClick(haptic = true, enabled = enabled, selected = o == order, role = Role.Tab) { onChange(o) },
+                        .springClick(
+                            haptic = true, enabled = enabled, selected = o == order, role = Role.Tab,
+                            focusRingColor = Palette.Text, focusShape = RoundedCornerShape(10.dp),
+                        ) { onChange(o) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -617,9 +620,9 @@ private fun EpisodeRow(
             }
             if (progress != null && progress.durationMs > 0 && Playback.isComplete(progress.positionMs, progress.durationMs)) {
                 Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Success, modifier = Modifier.size(12.dp))
+                    Icon(Icons.Rounded.Refresh, null, tint = Palette.Success, modifier = Modifier.size(12.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text("Selesai ditonton", style = MaterialTheme.typography.bodySmall, color = Palette.Success)
+                    Text("Tonton ulang", style = MaterialTheme.typography.bodySmall, color = Palette.Success)
                 }
             }
         }
@@ -628,7 +631,7 @@ private fun EpisodeRow(
                 dl == null -> Icon(Icons.Rounded.Download, "Unduh", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
                 dl.completed -> Icon(Icons.Rounded.DownloadDone, "Terunduh", tint = Palette.Success, modifier = Modifier.size(20.dp))
                 dl.failed -> Icon(Icons.Rounded.ErrorOutline, "Gagal", tint = Palette.Danger, modifier = Modifier.size(20.dp))
-                else -> CircularProgressIndicator(progress = { dl.percent / 100f }, Modifier.size(22.dp), color = Palette.Accent, strokeWidth = 2.dp, trackColor = Palette.SurfaceHigher)
+                else -> CircularProgressIndicator(progress = { dl.percent / 100f }, Modifier.size(22.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp, trackColor = Palette.SurfaceHigher)
             }
         }
     }

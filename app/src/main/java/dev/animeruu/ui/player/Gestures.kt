@@ -97,6 +97,8 @@ fun SeekGestureLayer(
     onSeek: (Long) -> Unit,
     onBoost: (Boolean) -> Unit,
     swipeEnabled: Boolean,
+    /** Label aksi TalkBack mengikuti apakah kontrol sedang tampil. */
+    controlsVisible: Boolean = false,
     /** Besar satu lompatan ketuk-dua-kali (ms). */
     stepMs: Long = 10_000,
 ) {
@@ -128,7 +130,7 @@ fun SeekGestureLayer(
                 contentDescription = "Area video"
                 // Kontrol auto-hide: satu-satunya node saat kontrol tersembunyi tetap
                 // menyediakan aksi agar pengguna TalkBack bisa memunculkannya kembali.
-                onClick(label = "Tampilkan kontrol") { onToggle(); true }
+                onClick(label = if (controlsVisible) "Sembunyikan kontrol" else "Tampilkan kontrol") { onToggle(); true }
             }
             .pointerInput(Unit) {
             val longPress = viewConfiguration.longPressTimeoutMillis

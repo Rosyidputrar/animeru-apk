@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -28,12 +30,25 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-class AnimeruuApp : Application(), ImageLoaderFactory {
+class AnimeruuApp : Application(), ImageLoaderFactory, Configuration.Provider {
     lateinit var container: AppContainer
         private set
 
+    /**
+     * JobScheduler memakai namespace id per-UID. WorkManager 2.10 mengalokasikan id 0,1,2,…
+     * secara default; batasi range-nya supaya id job unduhan ([AnimeruuDownloadService.JOB_ID],
+     * 1000) tidak pernah bertabrakan dan saling menggantikan.
+     */
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setJobSchedulerJobIdRange(0, 999)
+            .build()
+
     override fun onCreate() {
         super.onCreate()
+        // On-demand initialization (WorkManagerInitializer dihapus dari manifest) supaya
+        // range job id 0..999 benar-benar dipakai dan tidak bertabrakan dengan JOB_ID 1000.
+        WorkManager.initialize(this, workManagerConfiguration)
         container = AppContainer(this)
         container.start()
     }
@@ -89,7 +104,14 @@ class AppContainer(private val app: Application) {
         .build()
 
     val mediaDataSource = OkHttpDataSource.Factory(mediaHttp)
-    val downloads by lazy { DownloadRepository(app, db.downloads(), mediaDataSource) }
+    /** Setelan Wi‑Fi terakhir yang diketahui; dipakai saat DownloadManager dibuat belakangan. */
+    @Volatile private var wifiOnlyDownloads = true
+    private val downloadsLazy = lazy {
+        DownloadRepository(app, db.downloads(), mediaDataSource).also { it.setWifiOnly(wifiOnlyDownloads) }
+    }
+    /** DownloadManager diinisialisasi hanya saat benar-benar dibutuhkan. */
+    val downloads: DownloadRepository get() = downloadsLazy.value
+    private fun downloadsIfReady(): DownloadRepository? = if (downloadsLazy.isInitialized()) downloadsLazy.value else null
     val updates by lazy { dev.animeruu.update.UpdateManager(app, baseHttp, appScope) }
     val episodeWatch by lazy { dev.animeruu.feature.EpisodeWatch(app) }
     val introStore by lazy { dev.animeruu.feature.IntroStore(app) }
@@ -120,13 +142,25 @@ class AppContainer(private val app: Application) {
             }
         }
         appScope.launch {
-            settings.settings.map { it.wifiOnlyDownloads }.distinctUntilChanged().collect { downloads.setWifiOnly(it) }
+            settings.settings.map { it.wifiOnlyDownloads }.distinctUntilChanged().collect { wifi ->
+                wifiOnlyDownloads = wifi
+                // Jangan inisialisasi DownloadManager hanya karena setelan berubah.
+                downloadsIfReady()?.setWifiOnly(wifi)
+            }
         }
         // Unduhan yang mengantre sebelum proses mati/reboot tidak boleh "Menunggu…" selamanya.
-        // Cek metadata dulu (murah) supaya DownloadManager tidak diinisialisasi saat tidak perlu.
+        // Urutan wajib: baca setelan → setWifiOnly → cek antrean belum selesai → resume.
+        // Tanpa urutan ini, resume() bisa memakai Requirements.NETWORK (seluler) beberapa saat.
         appScope.launch {
-            val hasDownloads = runCatching { db.downloads().count() }.getOrDefault(0) > 0
-            if (hasDownloads) runCatching { downloads.resume() }
+            val s = runCatching { settings.settings.first() }.getOrNull() ?: return@launch
+            wifiOnlyDownloads = s.wifiOnlyDownloads
+            val hasRows = runCatching { db.downloads().count() }.getOrDefault(0) > 0
+            if (!hasRows) return@launch
+            val repo = downloads
+            repo.setWifiOnly(s.wifiOnlyDownloads)
+            if (runCatching { repo.hasUnfinished() }.getOrDefault(false)) {
+                runCatching { repo.resume() }
+            }
         }
     }
 

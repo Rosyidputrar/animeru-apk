@@ -32,7 +32,24 @@ class PlaybackProgressTest {
         assertEquals(42_000, Playback.resumeFrom(42_000, 100_000))
         assertEquals(0, Playback.resumeFrom(96_000, 100_000))
         assertEquals(0, Playback.resumeFrom(2_000, 100_000))
+        // Batas resume 10 dtk (baseline): tepat di ambang belum di-resume.
+        assertEquals(0, Playback.resumeFrom(10_000, 100_000))
+        assertEquals(10_001L, Playback.resumeFrom(10_001, 100_000))
         // Durasi belum diketahui → percaya posisi yang tersimpan.
         assertEquals(42_000, Playback.resumeFrom(42_000, 0))
+    }
+
+    @Test fun picksNextEpisodeBySmallestHigherNumber() {
+        fun ep(n: Double?) = dev.animeruu.domain.Episode(
+            id = "ep-${n ?: "x"}", animeId = "a", number = n, numberLabel = n?.toString() ?: "?",
+            title = "ep", views = null, releasedAt = null, thumbUrl = null, isNew = false,
+        )
+        val eps = listOf(ep(1.0), ep(2.0), ep(3.5), ep(4.0))
+        assertEquals("ep-2.0", Playback.nextEpisodeAfter(eps, 1.0)?.id)
+        assertEquals("ep-3.5", Playback.nextEpisodeAfter(eps, 2.0)?.id)
+        assertEquals("ep-4.0", Playback.nextEpisodeAfter(eps, 3.5)?.id)
+        assertEquals(null, Playback.nextEpisodeAfter(eps, 4.0))
+        assertEquals(null, Playback.nextEpisodeAfter(null, 1.0))
+        assertEquals(null, Playback.nextEpisodeAfter(eps, null))
     }
 }

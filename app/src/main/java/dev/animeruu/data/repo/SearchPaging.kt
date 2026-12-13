@@ -13,6 +13,26 @@ import dev.animeruu.domain.Page
  * mengembalikan halaman kosong). Bila batas tercapai dan masih ada halaman berikutnya,
  * hasil kosong tetap membawa `hasNext`/`nextPage` sehingga UI bisa meminta lagi.
  */
+/**
+ * Budget total halaman untuk satu pencarian (bukan per panggilan). Auto-load halaman
+ * kosong berhenti setelah budget habis; UI menampilkan tombol "Muat lagi" agar pengguna
+ * yang benar-benar ingin melanjutkan bisa meminta satu batch baru.
+ */
+internal const val AUTO_PAGE_BUDGET = 24
+
+internal class PagingBudget(val maxPages: Int = AUTO_PAGE_BUDGET) {
+    var used: Int = 0
+        private set
+    val left: Int get() = (maxPages - used).coerceAtLeast(0)
+    val exhausted: Boolean get() = left == 0
+    fun consume(pages: Int) { used += pages.coerceAtLeast(1) }
+    fun reset() { used = 0 }
+}
+
+/** Lanjut otomatis hanya bila ada halaman baru, bukan halaman yang sama, dan budget tersisa. */
+internal fun canAutoContinue(nextPage: Int?, currentPage: Int, budgetLeft: Int): Boolean =
+    nextPage != null && nextPage != currentPage && budgetLeft > 0
+
 internal suspend fun accumulateFilteredPages(
     startPage: Int,
     maxPages: Int = 8,

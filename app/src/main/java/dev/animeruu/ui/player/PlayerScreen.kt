@@ -92,6 +92,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -202,8 +208,15 @@ fun PlayerScreen(vm: PlayerViewModel, onBack: () -> Unit) {
     // Layar pemutar keluar komposisi (mis. Detail/notifikasi didorong di atasnya) → pause.
     // Hanya PiP yang boleh melanjutkan; audio latar sudah ditangani observer ON_STOP di bawah.
     val keepAudioOnLeave = androidx.compose.runtime.rememberUpdatedState(inPip)
+    LaunchedEffect(inPip) { vm.onPipChanged(inPip) }
     DisposableEffect(Unit) {
-        onDispose { vm.onScreenLeft(keepAudio = keepAudioOnLeave.value) }
+        vm.onScreenEntered()
+        onDispose {
+            // Recreate karena fontScale/locale bukan "keluar layar" → jangan pause.
+            if (activity?.isChangingConfigurations != true) {
+                vm.onScreenLeft(keepAudio = keepAudioOnLeave.value)
+            }
+        }
     }
     // Batas video di jendela → animasi masuk PiP tumbuh/menyusut dari posisi video.
     val trackBounds = Modifier.onGloballyPositioned { c ->
@@ -336,6 +349,7 @@ private fun VideoBox(
             onSeek = ::seekBy,
             onBoost = { on -> if (vm.phase == PlayerPhase.Playing) vm.boost(on) else vm.boost(false) },
             swipeEnabled = fullscreen,
+            controlsVisible = visible,
             stepMs = seekStepMs,
         )
         BoostPill(vm.boosting, Modifier.align(Alignment.TopCenter).padding(top = if (fullscreen) 24.dp else 12.dp))
@@ -363,11 +377,21 @@ private fun VideoBox(
                     Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
                         if (fullscreen) {
                             Text(vm.anime?.title ?: "", style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(vm.stream?.episode?.title ?: "", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.75f), maxLines = 1)
+                            Text(vm.stream?.episode?.title ?: "", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.92f), maxLines = 1)
                         }
                     }
                     if (fullscreen) CtrlIcon(Icons.Rounded.Lock, "Kunci layar", { vm.boost(false); onLock(true) })
-                    if (fullscreen) CtrlIcon(Icons.Rounded.Fullscreen, "Zoom", { zoom = !zoom; vm.flash(if (!zoom) "Pas layar" else "Isi layar") })
+                    if (fullscreen) CtrlIcon(
+                        Icons.Rounded.Fullscreen,
+                        if (zoom) "Pas layar" else "Isi layar",
+                        {
+                            zoom = !zoom
+                            vm.flash(if (zoom) "Isi layar" else "Pas layar")
+                        },
+                    )
+                    // Potret: pindahkan layar penuh ke baris atas agar baris waktu + chip episode
+                    // tidak kehabisan ruang di layar 360 dp.
+                    if (!fullscreen) CtrlIcon(Icons.Rounded.Fullscreen, "Layar penuh", onFullscreen)
                     CtrlIcon(Icons.Rounded.Settings, "Pengaturan pemutar", onSettings)
                 }
                 Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -390,7 +414,12 @@ private fun VideoBox(
                     // Rentang intro seri ini ditandai di seek bar (kuning) bila sudah disimpan.
                     val introMark = vm.intro?.takeIf { vm.introMode != IntroMode.OFF && duration > 0 && it.startMs < duration }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${formatDuration(position)} / ${formatDuration(duration)}", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                        Text(
+                            "${formatDuration(position)} / ${formatDuration(duration)}",
+                            style = MaterialTheme.typography.labelMedium, color = Color.White,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
                         // Label "Intro" saat posisi (atau titik geser) berada di dalam tanda kuning.
                         AnimatedVisibility(introMark != null && position in introMark.startMs until introMark.endMs, enter = fadeIn(), exit = fadeOut()) {
                             Text(
@@ -398,7 +427,7 @@ private fun VideoBox(
                                 modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Warning).padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
-                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.width(6.dp))
                         if (vm.stream?.prev != null) {
                             EpisodeNavChip(Icons.Rounded.SkipPrevious, "Sebelumnya", vm::playPrev)
                             Spacer(Modifier.width(4.dp))
@@ -407,7 +436,7 @@ private fun VideoBox(
                             EpisodeNavChip(Icons.Rounded.SkipNext, "Berikutnya", vm::playNext)
                             Spacer(Modifier.width(4.dp))
                         }
-                        CtrlIcon(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (fullscreen) "Keluar layar penuh" else "Layar penuh", onFullscreen)
+                        if (fullscreen) CtrlIcon(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Keluar layar penuh", onFullscreen)
                     }
                     SeekBar(
                         position = position, duration = duration, buffered = buffered, intro = introMark,
@@ -418,9 +447,13 @@ private fun VideoBox(
             }
         }
 
-        // "Lewati intro": tampil walau kontrol tersembunyi, di atas area seek bar.
+        // "Lewati intro": tampil walau kontrol tersembunyi, DI ATAS kolom kontrol aktual
+        // (waktu 48 + seek 48 + padding 4/18 masing-masing sisi = 104 potret / 132 lanskap).
         // Mode "Mati" = tidak ada tombol, chip, maupun deteksi.
-        val introSpot = Modifier.align(Alignment.BottomEnd).padding(end = if (fullscreen) 28.dp else 12.dp, bottom = if (fullscreen) 84.dp else 52.dp)
+        val introSpot = Modifier.align(Alignment.BottomEnd).padding(
+            end = if (fullscreen) 28.dp else 12.dp,
+            bottom = if (fullscreen) 132.dp else 104.dp,
+        )
         if (vm.phase == PlayerPhase.Playing && vm.introMode != IntroMode.OFF && !locked) {
             if (!vm.introSkipped) {
                 val r = vm.intro
@@ -478,6 +511,7 @@ private fun SeekBar(
     intro: dev.animeruu.feature.IntroRange? = null,
 ) {
     var dragging by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     var dragFrac by remember { mutableFloatStateOf(0f) }
     val h by animateDpAsState(if (dragging) 8.dp else 4.dp, Motion.press(), label = "h")
     val thumb by animateDpAsState(if (dragging) 18.dp else 12.dp, Motion.press(), label = "t")
@@ -486,6 +520,17 @@ private fun SeekBar(
     val safeDuration = duration.coerceAtLeast(0)
     Box(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown || safeDuration <= 0) return@onPreviewKeyEvent false
+                when (e.key) {
+                    Key.DirectionLeft -> { onCommit((position - 5_000).coerceIn(0, safeDuration)); true }
+                    Key.DirectionRight -> { onCommit((position + 5_000).coerceIn(0, safeDuration)); true }
+                    else -> false
+                }
+            }
+            .then(if (focused) Modifier.border(2.dp, Palette.Text, RoundedCornerShape(6.dp)) else Modifier)
             .semantics {
                 stateDescription = if (safeDuration > 0) {
                     "${formatDuration(position)} dari ${formatDuration(safeDuration)}"
@@ -504,7 +549,6 @@ private fun SeekBar(
                     }
                 }
             }
-            .focusable()
             .pointerInput(duration) {
                 detectTapGestures { o -> if (duration > 0) onCommit(((o.x / size.width).coerceIn(0f, 1f) * duration).toLong()) }
             }

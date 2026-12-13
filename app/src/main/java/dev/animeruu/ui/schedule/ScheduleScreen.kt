@@ -84,24 +84,30 @@ class ScheduleViewModel(private val c: AppContainer) : ViewModel() {
     private val loadedAt = mutableStateMapOf<Day, Long>()
     private val jobs = mutableMapOf<Day, Job>()
 
-    /** Indikator pull-to-refresh (bukan skeleton; data lama tetap terlihat). */
-    var refreshing by mutableStateOf(false)
+    /** Indikator pull-to-refresh per hari (pull di hari A tidak mematikan spinner hari B). */
+    var refreshing by mutableStateOf<Set<Day>>(emptySet())
         private set
+    private val refreshTokens = mutableMapOf<Day, Long>()
+    private var nextToken = 0L
+
+    fun isRefreshing(day: Day) = day in refreshing
 
     fun ensure(day: Day, force: Boolean = false) {
         val cur = days[day]
         if (cur is Load.Loading) return
         if (!force && cur is Load.Ready && !expired(day)) return
-        load(day, force, showRefresh = false)
+        load(day, force)
     }
 
     /** Pull-to-refresh: buang TTL repository dan ambil ulang hari yang sedang tampil. */
     fun refresh(day: Day) {
-        refreshing = true
-        load(day, force = true, showRefresh = true)
+        val token = ++nextToken
+        refreshTokens[day] = token
+        refreshing = refreshing + day
+        load(day, force = true, refreshToken = token)
     }
 
-    private fun load(day: Day, force: Boolean, showRefresh: Boolean) {
+    private fun load(day: Day, force: Boolean, refreshToken: Long? = null) {
         jobs[day]?.cancel()
         // Saat refresh, pertahankan isi yang sudah tampil agar tidak berkedip ke skeleton.
         if (days[day] !is Load.Ready) days[day] = Load.Loading
@@ -112,9 +118,14 @@ class ScheduleViewModel(private val c: AppContainer) : ViewModel() {
                 days[day] = Load.Ready(list, stale)
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
-                days[day] = Load.Failed(t)
+                // Jangan buang jadwal yang sudah tampil karena gangguan jaringan sesaat.
+                val cur = days[day]
+                days[day] = if (cur is Load.Ready) cur.copy(stale = true) else Load.Failed(t)
             } finally {
-                if (showRefresh) refreshing = false
+                if (refreshToken != null && refreshTokens[day] == refreshToken) {
+                    refreshing = refreshing - day
+                    refreshTokens.remove(day)
+                }
             }
         }
     }
@@ -136,25 +147,30 @@ fun ScheduleScreen(vm: ScheduleViewModel, openAnime: (Anime, String?) -> Unit) {
             Day.entries.getOrNull(p - 1)?.let(vm::ensure)
         }
     }
-    // Kembali ke layar (mis. dari Detail) → ambil ulang, jangan tampilkan jadwal pagi.
+    // Kembali ke layar (mis. dari Detail) → hormati TTL 30 menit; hanya ambil ulang bila
+    // data belum ada/kedaluwarsa. Pull-to-refresh tetap memaksa.
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val obs = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_RESUME) {
-                vm.ensure(Day.entries[pager.currentPage], force = true)
+                vm.ensure(Day.entries[pager.currentPage])
             }
         }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
-    // Lewat tengah malam (Asia/Jakarta): "hari ini" dan data hari baru dihitung ulang.
+    // Lewat tengah malam (Asia/Jakarta): "hari ini" dan data hari baru dihitung ulang,
+    // lalu pager ikut pindah bila pengguna tidak sedang swipe.
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000)
             val now = Day.today()
             if (now != today) {
                 today = now
-                vm.ensure(now, force = true)
+                vm.ensure(now)
+                if (!pager.isScrollInProgress && pager.currentPage != now.ordinal) {
+                    pager.animateScrollToPage(now.ordinal, animationSpec = Motion.gentle())
+                }
             }
         }
     }
@@ -170,7 +186,7 @@ fun ScheduleScreen(vm: ScheduleViewModel, openAnime: (Anime, String?) -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         PullToRefreshBox(
-            isRefreshing = vm.refreshing,
+            isRefreshing = vm.isRefreshing(Day.entries[pager.currentPage]),
             onRefresh = { vm.refresh(Day.entries[pager.currentPage]) },
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -225,12 +241,15 @@ private fun DaySelector(selected: Int, fraction: Float, today: Day, onSelect: (I
         // Indikator mengikuti jari saat pager di-swipe (fraction), lalu menetap dengan pegas.
         val target = cell * (selected + fraction)
         val x by animateDpAsState(target, Motion.snappy(), label = "ind")
-        Box(Modifier.offset(x = x).width(cell).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(Palette.AccentBrushDeep))
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.roundToPx(), 0) }.width(cell).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(Palette.AccentBrushDeep).border(1.5.dp, Palette.Accent, RoundedCornerShape(14.dp)))
         Row(Modifier.fillMaxSize().selectableGroup()) {
             Day.entries.forEachIndexed { i, d ->
                 Column(
                     Modifier.weight(1f).fillMaxHeight()
-                        .springClick(haptic = true, selected = i == selected, role = Role.Tab) { onSelect(i) },
+                        .springClick(
+                            haptic = true, selected = i == selected, role = Role.Tab,
+                            focusRingColor = Palette.Text, focusShape = RoundedCornerShape(14.dp),
+                        ) { onSelect(i) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {

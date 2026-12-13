@@ -154,9 +154,7 @@ class AnimeRepository(private val api: ApiClient) {
 
     /** Episode sesudah [number] dari daftar lengkap yang sudah di-cache (null bila belum ada). */
     fun nextEpisodeAfter(animeId: String, number: Double): Episode? =
-        episodesCache[animeId]
-            ?.filter { (it.number ?: Double.MIN_VALUE) > number }
-            ?.minByOrNull { it.number ?: Double.MAX_VALUE }
+        dev.animeruu.domain.Playback.nextEpisodeAfter(episodesCache[animeId], number)
 
     suspend fun detail(id: String): AnimeDetail {
         val r = api.getObject("anime/$id", serializer = NanimeAnimeDto.serializer())

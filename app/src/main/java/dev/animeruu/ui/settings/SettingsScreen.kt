@@ -186,7 +186,14 @@ private fun Toggle(t: String, sub: String, v: Boolean, onChange: (Boolean) -> Un
     ) {
         Column(Modifier.weight(1f)) { Label(t, sub) }
         // Switch dekoratif: seluruh baris adalah target toggleable (satu node TalkBack).
-        Switch(v, null, colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = androidx.compose.ui.graphics.Color.White))
+        // Unchecked harus ≥3:1: track SurfaceHigher, thumb TextDim, border TextFaint.
+        Switch(v, null, colors = SwitchDefaults.colors(
+            checkedTrackColor = Palette.Accent,
+            checkedThumbColor = androidx.compose.ui.graphics.Color.White,
+            uncheckedTrackColor = Palette.SurfaceHigher,
+            uncheckedThumbColor = Palette.TextDim,
+            uncheckedBorderColor = Palette.TextFaint,
+        ))
     }
 }
 

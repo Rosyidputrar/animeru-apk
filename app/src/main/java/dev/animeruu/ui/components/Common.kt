@@ -149,13 +149,21 @@ fun Pill(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** false untuk chip aksi/navigasi (bukan pilihan) → diumumkan sebagai tombol, bukan radio. */
+    selectable: Boolean = true,
 ) {
     val bg = if (selected) Palette.Text else Palette.SurfaceHigh
     val fg = if (selected) Palette.Bg else Palette.TextDim
     Box(
         modifier
             .minimumInteractiveComponentSize()
-            .springClick(haptic = true, selected = selected, role = Role.RadioButton, onClick = onClick)
+            .springClick(
+                haptic = true,
+                selected = if (selectable) selected else null,
+                role = if (selectable) Role.RadioButton else Role.Button,
+                focusShape = CircleShape,
+                onClick = onClick,
+            )
             .clip(CircleShape)
             .background(bg)
             .border(0.5.dp, if (selected) Color.Transparent else Palette.Stroke, CircleShape)
@@ -224,20 +232,22 @@ fun PrimaryButton(
 }
 
 @Composable
-fun GlassIconButton(icon: ImageVector, contentDescription: String?, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = Palette.Text, size: Dp = 48.dp) {
-    // Visual boleh lebih kecil dari 48dp, tetapi area sentuh tidak boleh.
-    val box = size.coerceAtLeast(48.dp)
+fun GlassIconButton(icon: ImageVector, contentDescription: String?, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = Palette.Text) {
+    // Lingkaran sentuh selalu 48dp; ukuran ikon diturunkan dari lingkaran itu.
     Box(
         modifier
-            .size(box)
-            .springClick(pressedScale = 0.88f, haptic = true, contentDescription = contentDescription, onClick = onClick)
+            .size(48.dp)
+            .springClick(
+                pressedScale = 0.88f, haptic = true, contentDescription = contentDescription,
+                focusShape = CircleShape, onClick = onClick,
+            )
             .clip(CircleShape)
             // Scrim pekat: ikon putih di atas poster terang tetap ≥3:1.
             .background(Palette.Bg.copy(alpha = 0.80f))
             .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(box * 0.48f))
+        Icon(icon, null, tint = tint, modifier = Modifier.size(48.dp * 0.48f))
     }
 }
 
