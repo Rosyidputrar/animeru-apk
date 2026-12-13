@@ -36,10 +36,13 @@ data class DownloadItem(
     val state: Int,
     val percent: Float,
     val bytes: Long,
+    /** false = metadata Room ada tetapi tidak ada entri di DownloadIndex Media3 (baris yatim). */
+    val inIndex: Boolean = true,
 ) {
     val completed get() = state == Download.STATE_COMPLETED
     val failed get() = state == Download.STATE_FAILED
     val queued get() = state == Download.STATE_QUEUED
+    val missing get() = !inIndex
     val active get() = state == Download.STATE_DOWNLOADING || state == Download.STATE_QUEUED || state == Download.STATE_RESTARTING
 }
 
@@ -108,6 +111,12 @@ class DownloadRepository(
         }
     }.getOrDefault(false)
 
+    /** Ada entri di index Media3? Bila tidak, metadata adalah baris yatim (tidak bisa resume). */
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
+    fun isInIndex(episodeId: String): Boolean = runCatching {
+        manager.downloadIndex.getDownload(episodeId) != null
+    }.getOrDefault(false)
+
     /** Status unduhan berjalan diperbarui periodik (progress tidak dipancarkan listener). */
     private val ticker: Flow<Map<String, Download>> = flow {
         while (true) {
@@ -131,6 +140,7 @@ class DownloadRepository(
                 state = d?.state ?: Download.STATE_QUEUED,
                 percent = d?.percentDownloaded?.takeIf { it >= 0 } ?: 0f,
                 bytes = d?.bytesDownloaded ?: 0L,
+                inIndex = d != null,
             )
         }
     }
@@ -175,9 +185,9 @@ class AnimeruuDownloadService : DownloadService(
         const val FOREGROUND_ID = 7
         /**
          * JobScheduler id untuk PlatformScheduler (Wi‑Fi/charging requirement).
-         * Di luar range WorkManager (dibatasi 0..999 di [AnimeruuApp.workManagerConfiguration])
+         * Di luar range WorkManager [SchedulerJobIds.WORK_MIN]..[SchedulerJobIds.WORK_MAX]
          * supaya kedua pemilik tidak saling mengganti job.
          */
-        const val JOB_ID = 1000
+        const val JOB_ID = SchedulerJobIds.DOWNLOAD_JOB_ID
     }
 }

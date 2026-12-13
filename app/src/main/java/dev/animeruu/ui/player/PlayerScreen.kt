@@ -369,6 +369,12 @@ private fun VideoBox(
         // Kontrol
         AnimatedVisibility(visible && !locked && vm.phase == PlayerPhase.Playing, enter = fadeIn(Motion.gentle()), exit = fadeOut(Motion.gentle())) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.6f), 0.3f to Color.Transparent, 0.7f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f)))) {
+                // Band scrim solid di belakang baris atas: judul/sub-judul tetap ≥4,5:1
+                // bahkan pada frame video putih (gradient penuh layar terlalu cepat pudar).
+                Box(
+                    Modifier.fillMaxWidth().height(96.dp)
+                        .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.82f), 1f to Color.Transparent))
+                )
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = if (fullscreen) 28.dp else 8.dp, vertical = if (fullscreen) 16.dp else 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -377,7 +383,7 @@ private fun VideoBox(
                     Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
                         if (fullscreen) {
                             Text(vm.anime?.title ?: "", style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(vm.stream?.episode?.title ?: "", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.92f), maxLines = 1)
+                            Text(vm.stream?.episode?.title ?: "", style = MaterialTheme.typography.bodySmall, color = Color.White, maxLines = 1)
                         }
                     }
                     if (fullscreen) CtrlIcon(Icons.Rounded.Lock, "Kunci layar", { vm.boost(false); onLock(true) })
@@ -447,14 +453,11 @@ private fun VideoBox(
             }
         }
 
-        // "Lewati intro": tampil walau kontrol tersembunyi, DI ATAS kolom kontrol aktual
-        // (waktu 48 + seek 48 + padding 4/18 masing-masing sisi = 104 potret / 132 lanskap).
-        // Mode "Mati" = tidak ada tombol, chip, maupun deteksi.
-        val introSpot = Modifier.align(Alignment.BottomEnd).padding(
-            end = if (fullscreen) 28.dp else 12.dp,
-            bottom = if (fullscreen) 132.dp else 104.dp,
-        )
-        if (vm.phase == PlayerPhase.Playing && vm.introMode != IntroMode.OFF && !locked) {
+        // Lanskap: "Lewati intro" tampil walau kontrol tersembunyi, di atas kolom kontrol
+        // (48+48+padding 18×2 = 132 dp). Di potret, chip dipindah ke InfoPanel di bawah video
+        // agar tidak menabrak baris transport tengah pada video 16:9 yang pendek.
+        val introSpot = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 132.dp)
+        if (fullscreen && vm.phase == PlayerPhase.Playing && vm.introMode != IntroMode.OFF && !locked) {
             if (!vm.introSkipped) {
                 val r = vm.intro
                 val show = if (r != null) position in (r.startMs - 1_000)..(r.endMs - 3_000)
@@ -512,6 +515,7 @@ private fun SeekBar(
 ) {
     var dragging by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
+    var keyPos by remember { mutableLongStateOf(0L) }
     var dragFrac by remember { mutableFloatStateOf(0f) }
     val h by animateDpAsState(if (dragging) 8.dp else 4.dp, Motion.press(), label = "h")
     val thumb by animateDpAsState(if (dragging) 18.dp else 12.dp, Motion.press(), label = "t")
@@ -520,13 +524,23 @@ private fun SeekBar(
     val safeDuration = duration.coerceAtLeast(0)
     Box(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { f ->
+                focused = f.isFocused
+                if (f.isFocused) keyPos = position
+            }
             .focusable()
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown || safeDuration <= 0) return@onPreviewKeyEvent false
+                val base = if (focused) keyPos else position
                 when (e.key) {
-                    Key.DirectionLeft -> { onCommit((position - 5_000).coerceIn(0, safeDuration)); true }
-                    Key.DirectionRight -> { onCommit((position + 5_000).coerceIn(0, safeDuration)); true }
+                    Key.DirectionLeft -> {
+                        keyPos = (base - 5_000).coerceIn(0, safeDuration)
+                        onCommit(keyPos); true
+                    }
+                    Key.DirectionRight -> {
+                        keyPos = (base + 5_000).coerceIn(0, safeDuration)
+                        onCommit(keyPos); true
+                    }
                     else -> false
                 }
             }
@@ -698,6 +712,36 @@ private fun InfoPanel(vm: PlayerViewModel, onSettings: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(st?.episode?.title ?: "Memuat…", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
             st?.episode?.releasedAt?.let { Text("  •  $it", style = MaterialTheme.typography.bodyMedium, color = Palette.TextFaint) }
+        }
+        // Potret: kontrol intro dipindah ke panel ini (area video 16:9 terlalu pendek untuk
+        // chip 48 dp tanpa menabrak baris transport tengah).
+        if (vm.phase == PlayerPhase.Playing && vm.introMode != IntroMode.OFF) {
+            var introPos by remember { mutableLongStateOf(vm.player.currentPosition.coerceAtLeast(0)) }
+            val introDuration = vm.player.duration.takeIf { it > 0 } ?: 0L
+            LaunchedEffect(vm.introMode) {
+                while (true) {
+                    introPos = vm.player.currentPosition.coerceAtLeast(0)
+                    delay(500)
+                }
+            }
+            val r = vm.intro
+            val show = if (r != null) introPos in (r.startMs - 1_000)..(r.endMs - 3_000)
+            else vm.anime?.kind != dev.animeruu.domain.AnimeKind.MOVIE &&
+                introDuration > 8 * 60_000 && introPos in 20_000L..180_000L
+            Spacer(Modifier.height(12.dp))
+            if (!vm.introSkipped) {
+                IntroButton(visible = show, learned = r != null, onClick = { vm.skipIntro() })
+            }
+            if (vm.introPrompt != null) {
+                Spacer(Modifier.height(8.dp))
+                IntroPromptChip(
+                    prompt = vm.introPrompt,
+                    onRemember = vm::rememberIntro,
+                    onWatch = vm::watchIntro,
+                    onDismiss = vm::dismissIntroPrompt,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
         }
         if (vm.offline) {
             Spacer(Modifier.height(8.dp))
@@ -927,8 +971,8 @@ private fun IntroSection(vm: PlayerViewModel) {
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Mulai di ${formatDuration(pos)}", false, vm::markIntroStart)
-            Pill("Selesai di ${formatDuration(pos)}", false, vm::markIntroEnd)
+            Pill("Mulai di ${formatDuration(pos)}", false, vm::markIntroStart, selectable = false)
+            Pill("Selesai di ${formatDuration(pos)}", false, vm::markIntroEnd, selectable = false)
         }
         Spacer(Modifier.height(8.dp))
         Text(

@@ -125,7 +125,7 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
         reload(debounce = false)
     }
 
-    fun retry() = if (state.items.isEmpty()) reload(false) else loadMore()
+    fun retry() = if (state.items.isEmpty()) reload(false) else loadMore(manual = true)
 
     private fun reload(debounce: Boolean) {
         job?.cancel()
@@ -140,14 +140,19 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     /**
-     * [manual] = pengguna menekan "Muat lagi": beri budget baru. Tanpa manual, auto-chain
-     * berhenti saat budget habis atau halaman tujuan sudah pernah diambil (loop server).
+     * [manual] = pengguna menekan "Muat lagi"/"Coba lagi": beri budget baru dan izinkan
+     * halaman yang gagal diulang. [visited] tetap dihormati (hanya halaman sukses).
      */
     fun loadMore(manual: Boolean = false) {
         val s = state
         val p = s.nextPage ?: return
         if (s.loading || s.error != null && s.items.isEmpty()) return
-        if (!manual && (s.budgetExhausted || p in visited)) return
+        // Manual tidak boleh memutar loop server; halaman yang sudah sukses tetap ditolak.
+        if (p in visited) {
+            state = s.copy(budgetExhausted = false, nextPage = null)
+            return
+        }
+        if (!manual && s.budgetExhausted) return
         if (manual) {
             budget.reset()
             state = state.copy(budgetExhausted = false)
@@ -158,19 +163,22 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     private suspend fun fetch(gen: Int, page: Int) {
-        if (!visited.add(page)) {
-            // Server mengirim nextPage berulang/berputar: hentikan auto-chain.
+        if (gen != generation) return
+        // Hanya halaman yang PERNAH SUKSES yang dianggap visited; kegagalan harus bisa diulang.
+        if (page in visited) {
             state = state.copy(loading = false, nextPage = null, budgetExhausted = false)
             return
         }
         try {
             val r = c.anime.search(state.query, state.genre, page)
             if (gen != generation) return
+            // Catat sukses HANYA setelah respons benar-benar diterima.
+            visited.add(page)
             budget.consume((r.page - page + 1).coerceAtLeast(1))
             val merged = (state.items + r.items).distinctBy { it.id }
             val rawNext = if (r.hasNext) (r.nextPage ?: (page + 1)) else null
-            // next == halaman yang baru diambil berarti tidak ada kemajuan → anggap habis.
-            val next = rawNext?.takeIf { it != r.page && it != page }
+            // next == halaman yang baru diambil / halaman yang sudah sukses = tidak ada kemajuan.
+            val next = dev.animeruu.data.repo.safeNextPage(rawNext, page, r.page, visited)
             val exhausted = next != null && budget.exhausted
             state = state.copy(
                 items = merged,
@@ -187,6 +195,7 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
             if (gen != generation) return
+            // Jangan menandai visited; nextPage tetap halaman ini agar tombol coba lagi bekerja.
             state = state.copy(loading = false, error = t)
         }
     }

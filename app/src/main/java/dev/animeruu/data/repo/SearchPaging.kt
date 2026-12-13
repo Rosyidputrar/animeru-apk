@@ -33,6 +33,13 @@ internal class PagingBudget(val maxPages: Int = AUTO_PAGE_BUDGET) {
 internal fun canAutoContinue(nextPage: Int?, currentPage: Int, budgetLeft: Int): Boolean =
     nextPage != null && nextPage != currentPage && budgetLeft > 0
 
+/**
+ * `nextPage` aman: bukan halaman yang baru diambil, bukan halaman saat ini, dan belum pernah
+ * sukses (mencegah loop server). Null berarti pagination berhenti.
+ */
+internal fun safeNextPage(rawNext: Int?, currentPage: Int, responsePage: Int, visited: Set<Int>): Int? =
+    rawNext?.takeIf { it != responsePage && it != currentPage && it !in visited }
+
 internal suspend fun accumulateFilteredPages(
     startPage: Int,
     maxPages: Int = 8,

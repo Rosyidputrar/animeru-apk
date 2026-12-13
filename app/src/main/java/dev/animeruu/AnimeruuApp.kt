@@ -18,6 +18,7 @@ import dev.animeruu.data.repo.LibraryRepository
 import dev.animeruu.data.repo.PosterRepository
 import dev.animeruu.data.repo.SettingsRepository
 import dev.animeruu.download.DownloadRepository
+import dev.animeruu.download.SchedulerJobIds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,20 +36,22 @@ class AnimeruuApp : Application(), ImageLoaderFactory, Configuration.Provider {
         private set
 
     /**
-     * JobScheduler memakai namespace id per-UID. WorkManager 2.10 mengalokasikan id 0,1,2,…
-     * secara default; batasi range-nya supaya id job unduhan ([AnimeruuDownloadService.JOB_ID],
-     * 1000) tidak pernah bertabrakan dan saling menggantikan.
+     * JobScheduler memakai namespace id per-UID. WorkManager 2.10 mewajibkan
+     * `max - min >= 1000`; `0..1000` valid (1000 id). Id job unduhan
+     * ([SchedulerJobIds.DOWNLOAD_JOB_ID] = 1001) berada di luar range.
      */
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
-            .setJobSchedulerJobIdRange(0, 999)
+            .setJobSchedulerJobIdRange(SchedulerJobIds.WORK_MIN, SchedulerJobIds.WORK_MAX)
             .build()
 
     override fun onCreate() {
         super.onCreate()
-        // On-demand initialization (WorkManagerInitializer dihapus dari manifest) supaya
-        // range job id 0..999 benar-benar dipakai dan tidak bertabrakan dengan JOB_ID 1000.
-        WorkManager.initialize(this, workManagerConfiguration)
+        // WorkManagerInitializer dihapus dari manifest; inisialisasi sekali di sini dengan
+        // range job id yang valid. Guard mencegah double-init bila initializer lain hadir.
+        if (!WorkManager.isInitialized()) {
+            WorkManager.initialize(this, workManagerConfiguration)
+        }
         container = AppContainer(this)
         container.start()
     }
@@ -156,10 +159,11 @@ class AppContainer(private val app: Application) {
             wifiOnlyDownloads = s.wifiOnlyDownloads
             val hasRows = runCatching { db.downloads().count() }.getOrDefault(0) > 0
             if (!hasRows) return@launch
-            val repo = downloads
-            repo.setWifiOnly(s.wifiOnlyDownloads)
-            if (runCatching { repo.hasUnfinished() }.getOrDefault(false)) {
-                runCatching { repo.resume() }
+            // Konstruksi DownloadRepository bisa gagal (cache/DB terkunci) — jangan crash start.
+            val repo = runCatching { downloads }.getOrNull() ?: return@launch
+            runCatching {
+                repo.setWifiOnly(s.wifiOnlyDownloads)
+                if (repo.hasUnfinished()) repo.resume()
             }
         }
     }

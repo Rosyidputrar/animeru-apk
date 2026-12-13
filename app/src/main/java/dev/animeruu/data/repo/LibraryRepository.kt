@@ -63,8 +63,9 @@ class LibraryRepository(private val db: AppDatabase) {
             posterUrl = existing?.posterUrl ?: download?.posterUrl,
             coverUrl = existing?.coverUrl,
             isMovie = existing?.isMovie ?: download?.isMovie ?: false,
-            // Episode fabrikasi offline tidak punya thumb → pakai poster unduhan / thumb lama.
-            episodeThumb = episode.thumbUrl ?: download?.posterUrl ?: existing?.episodeThumb,
+            // Thumb lama hanya dipakai bila masih episode yang sama (bukan episode sebelumnya).
+            episodeThumb = episode.thumbUrl ?: download?.posterUrl
+                ?: existing?.takeIf { it.episodeId == episode.id }?.episodeThumb,
         )
     }
 
@@ -80,14 +81,12 @@ class LibraryRepository(private val db: AppDatabase) {
         episodeThumb: String? = null,
     ) {
         val now = System.currentTimeMillis()
-        // Setiap save 5 dtk tidak boleh menimpa thumb lama yang valid dengan null.
-        val thumb = episodeThumb ?: db.history().get(animeId)?.episodeThumb
         db.history().upsertProgress(EpisodeProgressEntity(episode.id, animeId, positionMs, durationMs, now))
         db.history().upsert(
             HistoryEntity(
                 animeId = animeId, animeTitle = animeTitle, posterUrl = posterUrl, coverUrl = coverUrl,
                 episodeId = episode.id, episodeLabel = episode.numberLabel, episodeTitle = episode.title,
-                episodeThumb = thumb, positionMs = positionMs, durationMs = durationMs,
+                episodeThumb = episodeThumb, positionMs = positionMs, durationMs = durationMs,
                 updatedAt = now, isMovie = isMovie,
             )
         )

@@ -254,7 +254,13 @@ class DetailViewModel(private val c: AppContainer, val animeId: String) : ViewMo
             try {
                 val existing = c.downloads.find(ep.id)
                 if (existing != null) {
-                    _events.send("Sudah ada di Unduhan")
+                    if (!c.downloads.isInIndex(ep.id)) {
+                        // Metadata yatim (index Media3 hilang): tambah ulang request.
+                        c.downloads.retry(existing)
+                        _events.send("Memulihkan unduhan yang hilang…")
+                    } else {
+                        _events.send("Sudah ada di Unduhan")
+                    }
                     return@launch
                 }
                 val s = c.settings.settings.first()

@@ -152,23 +152,25 @@ fun AnimeruuApp() {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as Application
 
-    // Double-tap poster/Play tidak boleh menumpuk Detail/Player. Debounce 350 ms.
-    val lastNav = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    fun runOnce(block: () -> Unit) {
+    // Double-tap poster/Play tidak boleh menumpuk Detail/Player. Timer terpisah per aksi:
+    // membuka Detail lalu cepat menekan Play tidak boleh diabaikan.
+    val lastOpenNav = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    val lastPlayNav = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    fun runOnce(last: androidx.compose.runtime.MutableLongState, block: () -> Unit) {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastNav.longValue < 350L) return
-        lastNav.longValue = now
+        if (now - last.longValue < 350L) return
+        last.longValue = now
         block()
     }
 
     val openAnime: (Anime, String?) -> Unit = { a, k ->
-        runOnce { nav.navigate(DetailRoute(a.id, k)) }
+        runOnce(lastOpenNav) { nav.navigate(DetailRoute(a.id, k)) }
     }
     val play: (String, String) -> Unit = { animeId, epId ->
         // Navigation 2.8 me-reuse destination Player yang sudah top (singleTop) dan guard
         // debounce menutup tap ganda. JANGAN popUpTo<PlayerRoute> di sini: Detail tempat
         // "Putar" ditekan harus tetap di bawah Player agar Back kembali ke Detail.
-        runOnce { nav.navigate(PlayerRoute(animeId, epId)) { launchSingleTop = true } }
+        runOnce(lastPlayNav) { nav.navigate(PlayerRoute(animeId, epId)) { launchSingleTop = true } }
     }
 
     // Izin notifikasi (Android 13+) diminta saat relevan — sekali, di awal sesi.
@@ -319,12 +321,15 @@ private fun BottomBar(entry: NavBackStackEntry?, onSelect: (Tab) -> Unit) {
                     val active = i == selected
                     val s by animateFloatAsState(if (active) 1f else 0.92f, Motion.press(), label = "s")
                     Column(
-                        Modifier.weight(1f).padding(vertical = 10.dp)
+                        Modifier.weight(1f)
                             .springClick(
                                 pressedScale = 0.9f, haptic = true, selected = active,
                                 role = androidx.compose.ui.semantics.Role.Tab,
                                 focusRingColor = Palette.Text, focusShape = RoundedCornerShape(19.dp),
-                            ) { onSelect(t) },
+                            ) { onSelect(t) }
+                            // Clickable/semantics mencakup seluruh tinggi tab (≥48 dp), padding di dalam.
+                            .heightIn(min = 54.dp)
+                            .padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                     ) {

@@ -129,8 +129,9 @@ class LibraryViewModel(private val c: AppContainer) : ViewModel() {
         job?.cancel()
     }
 
-    /** Queued = cukup resume (requirements mungkin kini terpenuhi); failed = tambah ulang. */
-    fun retryDownload(d: DownloadItem) = if (d.queued) c.downloads.resume() else c.downloads.retry(d.meta)
+    /** Queued di index = cukup resume; failed/yatim = tambah ulang request dari metadata. */
+    fun retryDownload(d: DownloadItem) =
+        if (d.missing || d.failed) c.downloads.retry(d.meta) else c.downloads.resume()
 
     companion object {
         /** Sedikit lebih lama dari SnackbarDuration.Long (10 dtk). */
@@ -196,13 +197,16 @@ fun LibraryScreen(vm: LibraryViewModel, a: LibraryActions) {
                     tabs.forEachIndexed { i, t ->
                         val count = when (i) { 0 -> favs.size; 1 -> hist.size; else -> dls.size }
                         Box(
-                            Modifier.weight(1f).padding(vertical = 6.dp)
+                            Modifier.weight(1f)
                                 .springClick(
                                     haptic = true, selected = pager.currentPage == i, role = Role.Tab,
                                     focusRingColor = Palette.Text, focusShape = RoundedCornerShape(11.dp),
                                 ) {
                                     scope.launch { pager.animateScrollToPage(i, animationSpec = Motion.gentle()) }
-                                },
+                                }
+                                // Area sentuh/semantik penuh ≥48 dp; label di-center di dalamnya.
+                                .heightIn(min = 48.dp)
+                                .padding(vertical = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -301,6 +305,7 @@ private fun DownloadRow(d: DownloadItem, onPlay: () -> Unit, onRemove: () -> Uni
             Spacer(Modifier.height(6.dp))
             when {
                 d.completed -> Text("Siap ditonton offline", style = MaterialTheme.typography.labelMedium, color = Palette.Success)
+                d.missing -> Text("File tidak terdaftar — unduh ulang", style = MaterialTheme.typography.labelMedium, color = Palette.Danger)
                 d.failed -> Text("Gagal — ketuk ulang", style = MaterialTheme.typography.labelMedium, color = Palette.Danger)
                 else -> {
                     Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Palette.SurfaceHigher)) {
@@ -315,14 +320,19 @@ private fun DownloadRow(d: DownloadItem, onPlay: () -> Unit, onRemove: () -> Uni
             d.completed -> Box(Modifier.size(48.dp).springClick(pressedScale = 0.85f, onClick = onPlay).clip(CircleShape).background(Palette.AccentBrushDeep), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.PlayArrow, "Putar", tint = Color.White)
             }
-            d.failed || d.queued -> Box(
+            d.missing || d.failed || d.queued -> Box(
                 Modifier.heightIn(min = 48.dp).springClick(pressedScale = 0.9f, haptic = true, onClick = onRetry).padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Refresh, null, tint = if (d.failed) Palette.Text else Palette.Accent, modifier = Modifier.size(18.dp))
+                    val label = when {
+                        d.missing -> "Unduh ulang"
+                        d.failed -> "Ulangi"
+                        else -> "Lanjutkan"
+                    }
+                    Icon(Icons.Rounded.Refresh, null, tint = if (d.failed || d.missing) Palette.Text else Palette.Accent, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text(if (d.failed) "Ulangi" else "Lanjutkan", style = MaterialTheme.typography.labelMedium, color = if (d.failed) Palette.Text else Palette.Accent)
+                    Text(label, style = MaterialTheme.typography.labelMedium, color = if (d.failed || d.missing) Palette.Text else Palette.Accent)
                 }
             }
             d.active -> CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp)

@@ -181,8 +181,17 @@ class PlayerViewModel(
      * MediaSession menolak play/seek agar tidak ada "audio hantu".
      */
     @Volatile private var screenVisible = true
+    /** false saat activity ON_STOP; mencegah play dari notifikasi di latar tanpa audio latar. */
+    @Volatile private var screenResumed = true
     @Volatile private var pipActive = false
-    private val sessionAllowed: Boolean get() = screenVisible || pipActive || backgroundAudioActive
+    @Volatile private var backgroundAudioActive = false
+    private val sessionAllowed: Boolean
+        get() = dev.animeruu.playback.SessionPolicy.controlsAllowed(
+            screenVisible = screenVisible,
+            screenResumed = screenResumed,
+            pipActive = pipActive,
+            backgroundAudioActive = backgroundAudioActive,
+        )
 
     /** Membungkus player: tombol "next" di notifikasi/earphone = episode berikutnya. */
     @android.annotation.SuppressLint("UnsafeOptInUsageError")
@@ -255,9 +264,11 @@ class PlayerViewModel(
                 customCommand: androidx.media3.session.SessionCommand,
                 args: android.os.Bundle,
             ): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.SessionResult> {
-                when (customCommand.customAction) {
-                    dev.animeruu.playback.PlaybackCommands.SEEK_BACK -> player.seekBack()
-                    dev.animeruu.playback.PlaybackCommands.SEEK_FORWARD -> player.seekForward()
+                if (sessionAllowed) {
+                    when (customCommand.customAction) {
+                        dev.animeruu.playback.PlaybackCommands.SEEK_BACK -> player.seekBack()
+                        dev.animeruu.playback.PlaybackCommands.SEEK_FORWARD -> player.seekForward()
+                    }
                 }
                 return com.google.common.util.concurrent.Futures.immediateFuture(
                     androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS)
@@ -268,9 +279,6 @@ class PlayerViewModel(
 
     /** Menyambung ke PlaybackService → service hidup & notifikasi media tampil selama layar player ada. */
     private val controllerFuture = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
-
-    /** true selama suara diputar di latar (track video dimatikan untuk hemat baterai). */
-    private var backgroundAudioActive = false
 
     init {
         player.addListener(listener)
@@ -630,7 +638,7 @@ class PlayerViewModel(
         val ep = stream?.episode ?: return
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
         val pos = if (finished) dur else player.currentPosition
-        if (pos < 3_000 && !finished) return
+        if (pos < Playback.RESUME_MIN_MS && !finished) return
         val a = anime
         c.appScope.launch {
             runCatching {
@@ -648,6 +656,7 @@ class PlayerViewModel(
      */
     fun onScreenEntered() {
         screenVisible = true
+        screenResumed = true
     }
 
     /** PiP dianggap "layar" untuk kontrol media; audio latar juga. */
@@ -674,6 +683,8 @@ class PlayerViewModel(
      */
     fun onBackground(keepAudio: Boolean) {
         saveProgress()
+        // Activity berhenti: tanpa PiP/audio latar, MediaSession tidak boleh play/seek.
+        screenResumed = false
         if (keepAudio && player.isPlaying) {
             backgroundAudioActive = true
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -685,6 +696,7 @@ class PlayerViewModel(
 
     /** Kembali ke depan: nyalakan lagi track video bila tadi diputar sebagai audio. */
     fun onForeground() {
+        screenResumed = true
         if (!backgroundAudioActive) return
         backgroundAudioActive = false
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()

@@ -162,6 +162,8 @@ fun Pill(
                 selected = if (selectable) selected else null,
                 role = if (selectable) Role.RadioButton else Role.Button,
                 focusShape = CircleShape,
+                // Pill terpilih ber-fill Text: ring Bg (18,3:1); tidak terpilih: Text di SurfaceHigh.
+                focusRingColor = if (selected) Palette.Bg else Palette.Text,
                 onClick = onClick,
             )
             .clip(CircleShape)
@@ -208,7 +210,12 @@ fun PrimaryButton(
 ) {
     Row(
         modifier
-            .springClick(haptic = true, onClick = onClick)
+            .springClick(
+                haptic = true,
+                focusRingColor = Palette.Text,
+                focusShape = RoundedCornerShape(14.dp),
+                onClick = onClick,
+            )
             .clip(RoundedCornerShape(14.dp))
             .background(brush)
             .heightIn(min = 48.dp)

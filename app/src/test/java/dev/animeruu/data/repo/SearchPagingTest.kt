@@ -93,4 +93,12 @@ class SearchPagingTest {
         assertFalse(canAutoContinue(nextPage = 2, currentPage = 1, budgetLeft = 0))
         assertFalse(canAutoContinue(nextPage = null, currentPage = 1, budgetLeft = 5))
     }
+
+    @Test fun safeNextPageRejectsVisitedAndCyclePages() {
+        val visited = setOf(1, 2)
+        assertEquals(3, safeNextPage(3, currentPage = 2, responsePage = 2, visited = visited))
+        assertEquals(null, safeNextPage(2, currentPage = 2, responsePage = 2, visited = visited))
+        assertEquals(null, safeNextPage(1, currentPage = 2, responsePage = 2, visited = visited))
+        assertEquals(null, safeNextPage(null, currentPage = 2, responsePage = 2, visited = visited))
+    }
 }

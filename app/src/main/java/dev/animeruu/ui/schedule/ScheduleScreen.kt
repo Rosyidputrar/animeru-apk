@@ -253,7 +253,13 @@ private fun DaySelector(selected: Int, fraction: Float, today: Day, onSelect: (I
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(d.short, style = MaterialTheme.typography.labelLarge, color = if (i == selected) Palette.Text else Palette.TextDim)
+                    Text(
+                        d.short,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (i == selected) Palette.Text else Palette.TextDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     if (d == today) Box(Modifier.padding(top = 3.dp).size(4.dp).clip(RoundedCornerShape(2.dp)).background(if (i == selected) Palette.Text else Palette.Accent))
                 }
             }

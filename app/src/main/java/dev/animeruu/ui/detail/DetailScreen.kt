@@ -369,13 +369,17 @@ private fun Actions(
 
 @Composable
 private fun SquareAction(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, desc: String, progress: Float? = null, onClick: () -> Unit) {
+    val label = if (progress != null) "$desc ${"%.0f".format(progress)}%" else desc
     Box(
-        Modifier.size(48.dp).springClick(pressedScale = 0.88f, haptic = true, onClick = onClick)
+        Modifier.size(48.dp).springClick(
+            pressedScale = 0.88f, haptic = true,
+            contentDescription = label, onClick = onClick,
+        )
             .clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).border(0.5.dp, Palette.Stroke, RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center,
     ) {
         if (progress != null) CircularProgressIndicator(progress = { progress / 100f }, Modifier.size(34.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp, trackColor = Palette.SurfaceHigher)
-        Icon(icon, desc, tint = tint, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -557,13 +561,15 @@ private fun OrderToggle(order: EpisodeOrder, enabled: Boolean, onChange: (Episod
 
 @Composable
 private fun LoadMoreRow(text: String, loading: Boolean, onClick: () -> Unit) {
+    val label = if (loading) "Memuat episode…" else text
     Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
         Box(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).springClick(onClick = onClick).clip(RoundedCornerShape(12.dp))
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .springClick(contentDescription = label, onClick = onClick).clip(RoundedCornerShape(12.dp))
                 .border(0.5.dp, Palette.StrokeStrong, RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Palette.Accent, strokeWidth = 2.dp)
+            if (loading) CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp)
             else Text(text, style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
         }
     }
@@ -626,11 +632,24 @@ private fun EpisodeRow(
                 }
             }
         }
-        Box(Modifier.size(48.dp).springClick(pressedScale = 0.85f, haptic = true, onClick = onDownload), contentAlignment = Alignment.Center) {
+        val downloadDesc = when {
+            dl == null -> "Unduh episode ${ep.numberLabel}"
+            dl.completed -> "Terunduh"
+            dl.missing -> "Unduhan hilang — unduh ulang"
+            dl.failed -> "Gagal mengunduh — ketuk untuk ulang"
+            else -> "Mengunduh ${"%.0f".format(dl.percent)}%"
+        }
+        Box(
+            Modifier.size(48.dp).springClick(
+                pressedScale = 0.85f, haptic = true,
+                contentDescription = downloadDesc, onClick = onDownload,
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
             when {
-                dl == null -> Icon(Icons.Rounded.Download, "Unduh", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
-                dl.completed -> Icon(Icons.Rounded.DownloadDone, "Terunduh", tint = Palette.Success, modifier = Modifier.size(20.dp))
-                dl.failed -> Icon(Icons.Rounded.ErrorOutline, "Gagal", tint = Palette.Danger, modifier = Modifier.size(20.dp))
+                dl == null -> Icon(Icons.Rounded.Download, null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                dl.completed -> Icon(Icons.Rounded.DownloadDone, null, tint = Palette.Success, modifier = Modifier.size(20.dp))
+                dl.failed || dl.missing -> Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.Danger, modifier = Modifier.size(20.dp))
                 else -> CircularProgressIndicator(progress = { dl.percent / 100f }, Modifier.size(22.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp, trackColor = Palette.SurfaceHigher)
             }
         }
