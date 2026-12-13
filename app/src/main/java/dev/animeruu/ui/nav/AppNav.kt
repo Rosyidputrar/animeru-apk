@@ -23,6 +23,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -151,7 +153,14 @@ fun AnimeruuApp() {
     val app = ctx.applicationContext as Application
 
     val openAnime: (Anime, String?) -> Unit = { a, k -> nav.navigate(DetailRoute(a.id, k)) }
-    val play: (String, String) -> Unit = { animeId, epId -> nav.navigate(PlayerRoute(animeId, epId)) { launchSingleTop = true } }
+    val play: (String, String) -> Unit = { animeId, epId ->
+        nav.navigate(PlayerRoute(animeId, epId)) {
+            // Detail bisa berada di atas Player lama: buang Player itu (inclusive) supaya
+            // hanya ada satu PlayerViewModel/ExoPlayer/MediaSession yang hidup.
+            popUpTo<PlayerRoute> { inclusive = true }
+            launchSingleTop = true
+        }
+    }
 
     // Izin notifikasi (Android 13+) diminta saat relevan — sekali, di awal sesi.
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -171,6 +180,10 @@ fun AnimeruuApp() {
     androidx.compose.runtime.LaunchedEffect(openReq) {
         val id = openReq ?: return@LaunchedEffect
         ctx.container.openAnimeRequest.value = null
+        // Jangan tinggalkan audio hantu: PlayerScreen keluar komposisi saat Detail didorong.
+        if (entry?.destination?.hasRoute<PlayerRoute>() == true) {
+            dev.animeruu.playback.PlaybackSessions.current?.player?.pause()
+        }
         nav.navigate(DetailRoute(id)) { launchSingleTop = true }
     }
 
@@ -266,7 +279,7 @@ private fun BottomBar(entry: NavBackStackEntry?, onSelect: (Tab) -> Unit) {
             .padding(horizontal = 20.dp, vertical = 10.dp)
     ) {
         BoxWithConstraints(
-            Modifier.fillMaxWidth().height(64.dp)
+            Modifier.fillMaxWidth().heightIn(min = 64.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(Palette.SurfaceHigh.copy(alpha = 0.96f))
                 .border(0.5.dp, Palette.StrokeStrong, RoundedCornerShape(24.dp))
@@ -274,18 +287,19 @@ private fun BottomBar(entry: NavBackStackEntry?, onSelect: (Tab) -> Unit) {
         ) {
             val w = maxWidth / TABS.size
             val x by animateDpAsState(w * selected, Motion.snappy(), label = "tabx")
-            Box(Modifier.offset(x = x).width(w).fillMaxHeight().clip(RoundedCornerShape(19.dp)).background(Palette.AccentBrush).graphicsLayer { alpha = 0.95f })
-            Row(Modifier.fillMaxSize()) {
+            Box(Modifier.offset(x = x).width(w).fillMaxHeight().clip(RoundedCornerShape(19.dp)).background(Palette.AccentBrushDeep).graphicsLayer { alpha = 0.95f })
+            Row(Modifier.fillMaxSize().selectableGroup()) {
                 TABS.forEachIndexed { i, t ->
                     val active = i == selected
                     val s by animateFloatAsState(if (active) 1f else 0.92f, Motion.press(), label = "s")
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().springClick(pressedScale = 0.9f, haptic = true) { onSelect(t) },
+                        Modifier.weight(1f).fillMaxHeight()
+                            .springClick(pressedScale = 0.9f, haptic = true, selected = active, role = androidx.compose.ui.semantics.Role.Tab) { onSelect(t) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                     ) {
                         Icon(t.icon, t.label, tint = if (active) Palette.Text else Palette.TextDim, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = s; scaleY = s })
-                        Text(t.label, style = MaterialTheme.typography.labelSmall, color = if (active) Palette.Text else Palette.TextDim)
+                        Text(t.label, style = MaterialTheme.typography.labelSmall, color = if (active) Palette.Text else Palette.TextDim, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                 }
             }

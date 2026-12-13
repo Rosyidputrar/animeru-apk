@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Whatshot
@@ -54,8 +55,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,6 +103,8 @@ import dev.animeruu.ui.components.PosterSkeleton
 import dev.animeruu.ui.components.PrimaryButton
 import dev.animeruu.ui.components.SectionHeader
 import dev.animeruu.ui.components.StaleBanner
+import dev.animeruu.ui.components.rememberReducedMotion
+import dev.animeruu.ui.components.rememberTouchExplorationEnabled
 import dev.animeruu.ui.components.shimmer
 import dev.animeruu.ui.components.springClick
 import dev.animeruu.ui.theme.Motion
@@ -166,7 +171,7 @@ private fun HomeTopBar(listState: LazyListState, onSearch: () -> Unit) {
             style = MaterialTheme.typography.headlineSmall.copy(brush = Palette.AccentBrush, fontWeight = FontWeight.Black, letterSpacing = (-1).sp),
             modifier = Modifier.align(Alignment.CenterStart),
         )
-        GlassIconButton(Icons.Rounded.Search, "Cari", onSearch, Modifier.align(Alignment.CenterEnd), size = 40.dp)
+        GlassIconButton(Icons.Rounded.Search, "Cari", onSearch, Modifier.align(Alignment.CenterEnd))
     }
 }
 
@@ -377,11 +382,22 @@ private fun Hero(
 ) {
     val pager = rememberPagerState { items.size }
     val dragged by pager.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(pager, dragged) {
-        if (dragged) return@LaunchedEffect
+    val touchExploration = rememberTouchExplorationEnabled()
+    val reducedMotion = rememberReducedMotion()
+    val autoAllowed = items.size > 1 && !touchExploration && !reducedMotion
+    var autoPlay by remember { mutableStateOf(true) }
+    var finishedRound by remember { mutableStateOf(false) }
+    LaunchedEffect(pager, dragged, autoPlay, finishedRound, autoAllowed) {
+        if (dragged || !autoPlay || finishedRound || !autoAllowed) return@LaunchedEffect
+        // Satu putaran penuh saja: berhenti sebelum kembali ke halaman pertama.
         while (true) {
             delay(6500)
-            pager.animateScrollToPage((pager.currentPage + 1) % items.size, animationSpec = Motion.gentle())
+            val next = pager.currentPage + 1
+            if (next >= items.size) {
+                finishedRound = true
+                break
+            }
+            pager.animateScrollToPage(next, animationSpec = Motion.gentle())
         }
     }
     Box(
@@ -398,6 +414,22 @@ private fun Hero(
             HeroPage(items[page], page, pager, items[page].id in favIds, a, toggleFav)
         }
         PagerDots(pager, items.size, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp))
+        if (autoAllowed) {
+            val running = autoPlay && !finishedRound
+            GlassIconButton(
+                if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                if (running) "Jeda tayangan otomatis" else "Mulai tayangan otomatis",
+                onClick = {
+                    if (finishedRound) {
+                        finishedRound = false
+                        autoPlay = true
+                    } else {
+                        autoPlay = !autoPlay
+                    }
+                },
+                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp),
+            )
+        }
     }
 }
 

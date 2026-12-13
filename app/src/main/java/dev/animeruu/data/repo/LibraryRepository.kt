@@ -7,6 +7,7 @@ import dev.animeruu.data.local.HistoryEntity
 import dev.animeruu.domain.Anime
 import dev.animeruu.domain.AnimeKind
 import dev.animeruu.domain.Episode
+import dev.animeruu.domain.Playback
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -16,9 +17,9 @@ class LibraryRepository(private val db: AppDatabase) {
     val favorites: Flow<List<FavoriteEntity>> = db.favorites().observeAll()
     val history: Flow<List<HistoryEntity>> = db.history().observeAll()
 
-    /** "Lanjutkan menonton": yang belum selesai (< 92%) atau seri yang mungkin punya episode lanjut. */
+    /** "Lanjutkan menonton": hanya yang belum selesai (satu ambang, lihat [Playback]). */
     val continueWatching: Flow<List<HistoryEntity>> = history.map { list ->
-        list.filter { it.durationMs <= 0 || it.positionMs < it.durationMs * 0.92 || !it.isMovie }.take(15)
+        list.filter { Playback.shouldContinueWatching(it.positionMs, it.durationMs) }.take(15)
     }
 
     fun isFavorite(id: String): Flow<Boolean> = db.favorites().observeIsFavorite(id)
@@ -41,14 +42,48 @@ class LibraryRepository(private val db: AppDatabase) {
     suspend fun progress(episodeId: String) = db.history().progress(episodeId)
 
     suspend fun record(anime: Anime, episode: Episode, positionMs: Long, durationMs: Long) {
+        writeHistory(
+            animeId = anime.id, episode = episode, positionMs = positionMs, durationMs = durationMs,
+            animeTitle = anime.title, posterUrl = anime.posterUrl, coverUrl = anime.coverUrl,
+            isMovie = anime.kind == AnimeKind.MOVIE,
+        )
+    }
+
+    /**
+     * Progres tanpa objek [Anime] (cold start offline: detail belum ter-cache).
+     * Judul/poster dipertahankan dari riwayat atau metadata unduhan yang sudah ada;
+     * progres per episode tetap tersimpan lewat [episodeId].
+     */
+    suspend fun recordProgress(animeId: String, episode: Episode, positionMs: Long, durationMs: Long) {
+        val existing = db.history().get(animeId)
+        val download = db.downloads().get(episode.id)
+        writeHistory(
+            animeId = animeId, episode = episode, positionMs = positionMs, durationMs = durationMs,
+            animeTitle = existing?.animeTitle ?: download?.animeTitle ?: episode.title,
+            posterUrl = existing?.posterUrl ?: download?.posterUrl,
+            coverUrl = existing?.coverUrl,
+            isMovie = existing?.isMovie ?: download?.isMovie ?: false,
+        )
+    }
+
+    private suspend fun writeHistory(
+        animeId: String,
+        episode: Episode,
+        positionMs: Long,
+        durationMs: Long,
+        animeTitle: String,
+        posterUrl: String?,
+        coverUrl: String?,
+        isMovie: Boolean,
+    ) {
         val now = System.currentTimeMillis()
-        db.history().upsertProgress(EpisodeProgressEntity(episode.id, anime.id, positionMs, durationMs, now))
+        db.history().upsertProgress(EpisodeProgressEntity(episode.id, animeId, positionMs, durationMs, now))
         db.history().upsert(
             HistoryEntity(
-                animeId = anime.id, animeTitle = anime.title, posterUrl = anime.posterUrl, coverUrl = anime.coverUrl,
+                animeId = animeId, animeTitle = animeTitle, posterUrl = posterUrl, coverUrl = coverUrl,
                 episodeId = episode.id, episodeLabel = episode.numberLabel, episodeTitle = episode.title,
                 episodeThumb = episode.thumbUrl, positionMs = positionMs, durationMs = durationMs,
-                updatedAt = now, isMovie = anime.kind == AnimeKind.MOVIE,
+                updatedAt = now, isMovie = isMovie,
             )
         )
     }

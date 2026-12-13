@@ -46,6 +46,12 @@
             </intent-filter>
         </service>
 
+        <!-- JobScheduler untuk melanjutkan unduhan saat Wi‑Fi tersedia (PlatformScheduler Media3). -->
+        <service
+            android:name="androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Notifikasi media, kontrol layar kunci & tombol earphone (Media3 MediaSession) -->
         <service
             android:name=".playback.PlaybackService"

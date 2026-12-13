@@ -1,0 +1,76 @@
+package dev.animeruu.data.repo
+
+import dev.animeruu.domain.Anime
+import dev.animeruu.domain.Page
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SearchPagingTest {
+
+    private fun anime(id: String, vararg genres: String) = Anime(id = id, title = id, genres = genres.toList())
+
+    private fun page(items: List<Anime>, p: Int, hasNext: Boolean) =
+        Page(items, p, hasNext, if (hasNext) p + 1 else null)
+
+    @Test fun skipsEmptyFilteredPagesAndKeepsNextPageCorrect() = runTest {
+        var fetched = 0
+        val result = accumulateFilteredPages(
+            startPage = 0,
+            fetch = { p ->
+                fetched++
+                when (p) {
+                    0 -> page(listOf(anime("a", "Drama")), 0, hasNext = true)
+                    1 -> page(listOf(anime("b", "Action"), anime("c", "Action")), 1, hasNext = true)
+                    else -> page(emptyList(), 2, hasNext = false)
+                }
+            },
+            keep = { it.genres.any { g -> g.equals("Action", ignoreCase = true) } },
+        )
+
+        assertEquals(listOf("b", "c"), result.items.map { it.id })
+        assertEquals(2, fetched)              // berhenti begitu ada hasil
+        assertEquals(1, result.page)          // halaman tempat hasil ditemukan
+        assertTrue(result.hasNext)
+        assertEquals(2, result.nextPage)
+    }
+
+    @Test fun returnsEmptyOnlyAfterLastPage() = runTest {
+        var fetched = 0
+        val result = accumulateFilteredPages(
+            startPage = 0,
+            fetch = { p ->
+                fetched++
+                page(listOf(anime("x$p", "Comedy")), p, hasNext = p < 2)
+            },
+            keep = { it.genres.contains("Action") },
+        )
+
+        assertEquals(0, result.items.size)
+        assertEquals(3, fetched)
+        assertFalse(result.hasNext)
+        assertNull(result.nextPage)
+        assertEquals(2, result.page)
+    }
+
+    @Test fun maxPagesGuardKeepsHasNextSoUiCanContinue() = runTest {
+        var fetched = 0
+        val result = accumulateFilteredPages(
+            startPage = 0,
+            maxPages = 2,
+            fetch = { p ->
+                fetched++
+                page(listOf(anime("x$p", "Comedy")), p, hasNext = true)
+            },
+            keep = { false },
+        )
+
+        assertEquals(2, fetched)
+        assertEquals(0, result.items.size)
+        assertTrue(result.hasNext)
+        assertEquals(2, result.nextPage)
+    }
+}

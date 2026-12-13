@@ -2,6 +2,8 @@ package dev.animeruu.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.imageLoader
@@ -62,7 +65,7 @@ fun SettingsScreen(c: AppContainer, onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().background(Palette.Bg).statusBarsPadding().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", onBack, size = 42.dp)
+            GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", onBack)
             Spacer(Modifier.width(12.dp))
             Text("Pengaturan", style = MaterialTheme.typography.headlineSmall, color = Palette.Text)
         }
@@ -73,7 +76,7 @@ fun SettingsScreen(c: AppContainer, onBack: () -> Unit) {
         }
         Group("Pemutaran") {
             Label("Kualitas bawaan", "Otomatis: 720p di Wi‑Fi, 480p di data seluler. Bila gagal, aplikasi turun/naik ke kualitas lain secara otomatis.")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup().padding(top = 10.dp)) {
                 listOf(0 to "Otomatis", 360 to "360p", 480 to "480p", 720 to "720p", 1080 to "1080p").forEach { (h, l) ->
                     Pill(l, s.preferredHeight == h, { scope.launch { c.settings.setQuality(h) } })
                 }
@@ -86,7 +89,7 @@ fun SettingsScreen(c: AppContainer, onBack: () -> Unit) {
             Toggle("Putar audio di latar", "Suara tetap jalan saat keluar aplikasi atau layar dikunci (bila PiP tidak dipakai). Lebih boros baterai & kuota.", s.backgroundAudio) { scope.launch { c.settings.setBackgroundAudio(it) } }
             Divider()
             Label("Lompatan ketuk-dua-kali", "Juga dipakai tombol mundur/maju di tengah layar. Notifikasi & earphone tetap 10 dtk.")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup().padding(top = 10.dp)) {
                 dev.animeruu.data.repo.SEEK_STEPS.forEach { sec -> Pill("$sec dtk", s.seekStepSec == sec, { scope.launch { c.settings.setSeekStep(sec) } }) }
             }
             Divider()
@@ -98,7 +101,7 @@ fun SettingsScreen(c: AppContainer, onBack: () -> Unit) {
                     IntroMode.AUTO -> "Otomatis: intro langsung dilewati bila posisinya sudah disimpan untuk seri itu (ada tombol \u201cTonton intro\u201d untuk batal)."
                 },
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup().padding(top = 10.dp)) {
                 listOf(IntroMode.OFF to "Mati", IntroMode.BUTTON to "Tombol", IntroMode.AUTO to "Otomatis").forEach { (m, l) ->
                     Pill(l, s.introMode == m, { scope.launch { c.settings.setIntroMode(m) } })
                 }
@@ -120,7 +123,7 @@ fun SettingsScreen(c: AppContainer, onBack: () -> Unit) {
         }
         Group("Unduhan") {
             Label("Kualitas unduhan", "Kualitas terdekat yang tersedia akan dipakai")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup().padding(top = 10.dp)) {
                 listOf(360, 480, 720, 1080).forEach { h -> Pill("${h}p", s.downloadHeight == h, { scope.launch { c.settings.setDownloadQuality(h) } }) }
             }
             Divider()
@@ -177,9 +180,13 @@ private fun Group(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun Toggle(t: String, sub: String, v: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().springClick(pressedScale = 0.99f) { onChange(!v) }, verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = v, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) { Label(t, sub) }
-        Switch(v, onChange, colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = androidx.compose.ui.graphics.Color.White))
+        // Switch dekoratif: seluruh baris adalah target toggleable (satu node TalkBack).
+        Switch(v, null, colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = androidx.compose.ui.graphics.Color.White))
     }
 }
 

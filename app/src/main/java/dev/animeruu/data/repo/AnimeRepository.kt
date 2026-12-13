@@ -91,9 +91,9 @@ class AnimeRepository(private val api: ApiClient) {
         feed to (latest.stale || scheduleStale)
     }
 
-    private suspend fun scheduleMap(): Pair<Map<String, NanimeScheduleDayDto>, Boolean> {
+    private suspend fun scheduleMap(force: Boolean = false): Pair<Map<String, NanimeScheduleDayDto>, Boolean> {
         val now = System.currentTimeMillis()
-        scheduleCache?.let { (at, map) -> if (now - at < SCHEDULE_TTL_MS) return map to false }
+        if (!force) scheduleCache?.let { (at, map) -> if (now - at < SCHEDULE_TTL_MS) return map to false }
         val r = api.getObject(
             "anime/schedule",
             serializer = MapSerializer(String.serializer(), NanimeScheduleDayDto.serializer()),
@@ -113,13 +113,27 @@ class AnimeRepository(private val api: ApiClient) {
         }
     }
 
-    suspend fun schedule(day: Day): Pair<List<Anime>, Boolean> {
-        val (map, stale) = scheduleMap()
+    suspend fun schedule(day: Day, force: Boolean = false): Pair<List<Anime>, Boolean> {
+        val (map, stale) = scheduleMap(force)
         return remember(scheduleFor(map, day)) to stale
     }
 
     suspend fun search(keyword: String, genre: String?, page: Int): Page<Anime> {
         val q = keyword.trim()
+        // anime-r tidak punya pencarian gabungan kata kunci + genre: saring di client.
+        // Karena satu halaman bisa kosong setelah difilter, halaman berikutnya diambil
+        // sampai ada hasil atau server bilang tidak ada lagi — kalau tidak, UI akan
+        // menampilkan "Tidak ada hasil" palsu padahal halaman 2 berisi hasil.
+        if (q.isEmpty() || genre == null) return searchPage(q, genre, page)
+        return accumulateFilteredPages(
+            startPage = page,
+            fetch = { p -> searchPage(q, genre, p) },
+            keep = { a -> a.genres.any { it.equals(genre, ignoreCase = true) } },
+        )
+    }
+
+    /** Satu halaman mentah dari server (tanpa filter q+genre di client). */
+    private suspend fun searchPage(q: String, genre: String?, page: Int): Page<Anime> {
         val page1 = page + 1
         val r = when {
             q.isEmpty() && genre == null ->
@@ -130,18 +144,19 @@ class AnimeRepository(private val api: ApiClient) {
             else ->
                 api.getList("anime/search", mapOf("q" to q, "page" to page1.toString(), "limit" to SEARCH_LIMIT.toString()), NanimeAnimeDto.serializer())
         }
-        var items = r.data.toAnimeList()
-        // anime-r tidak punya pencarian gabungan kata kunci + genre: saring di client.
-        if (q.isNotEmpty() && genre != null) {
-            items = items.filter { a -> a.genres.any { it.equals(genre, ignoreCase = true) } }
-        }
-        items = remember(items)
+        val items = remember(r.data.toAnimeList())
         val p = r.page
         val hasNext = p?.hasNext ?: false
         return Page(items, page, hasNext, if (hasNext) page + 1 else null, r.stale)
     }
 
     fun cachedDetail(id: String): AnimeDetail? = detailCache[id]
+
+    /** Episode sesudah [number] dari daftar lengkap yang sudah di-cache (null bila belum ada). */
+    fun nextEpisodeAfter(animeId: String, number: Double): Episode? =
+        episodesCache[animeId]
+            ?.filter { (it.number ?: Double.MIN_VALUE) > number }
+            ?.minByOrNull { it.number ?: Double.MAX_VALUE }
 
     suspend fun detail(id: String): AnimeDetail {
         val r = api.getObject("anime/$id", serializer = NanimeAnimeDto.serializer())
@@ -206,13 +221,19 @@ class AnimeRepository(private val api: ApiClient) {
         this?.trim()?.replace(',', '.')?.toDoubleOrNull()
 
     /** Encode satu segmen path (genre bisa berisi spasi, "/", "&", …). */
-    private fun encodePathSegment(raw: String): String =
-        java.net.URLEncoder.encode(raw, Charsets.UTF_8).replace("+", "%20")
+    private fun encodePathSegment(raw: String): String = encodeUrlSegment(raw)
 
     companion object {
         private const val HOME_LIMIT = 20
         private const val SEARCH_LIMIT = 20
         private const val EPISODE_PAGE_SIZE = 30
-        private const val SCHEDULE_TTL_MS = 30L * 60 * 1000
+        internal const val SCHEDULE_TTL_MS = 30L * 60 * 1000
     }
 }
+
+/**
+ * `URLEncoder.encode(String, Charset)` baru tersedia di API 33; overload String sudah
+ * ada sejak API 1, jadi aman untuk minSdk 26 dan menghilangkan `NewApi` lint.
+ */
+internal fun encodeUrlSegment(raw: String): String =
+    java.net.URLEncoder.encode(raw, "UTF-8").replace("+", "%20")

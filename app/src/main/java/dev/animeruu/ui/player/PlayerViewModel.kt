@@ -36,6 +36,7 @@ import dev.animeruu.feature.IntroRange
 import dev.animeruu.feature.IntroRules
 import dev.animeruu.domain.Anime
 import dev.animeruu.domain.Episode
+import dev.animeruu.domain.Playback
 import dev.animeruu.domain.SourceChain
 import dev.animeruu.domain.StreamInfo
 import dev.animeruu.domain.StreamSource
@@ -291,7 +292,7 @@ class PlayerViewModel(
         viewModelScope.launch {
             if (anime == null) runCatching { anime = c.anime.detail(animeId).anime }
             val resumeAt = c.library.progress(epId)?.let { p ->
-                if (p.positionMs > 10_000 && (p.durationMs <= 0 || p.positionMs < p.durationMs * 0.95)) p.positionMs else 0L
+                Playback.resumeFrom(p.positionMs, p.durationMs)
             } ?: 0L
             val downloaded = c.downloads.find(epId)?.takeIf { c.downloads.isComplete(epId) }
             try {
@@ -578,12 +579,28 @@ class PlayerViewModel(
     }
 
     fun saveProgress(finished: Boolean = false) {
-        val a = anime ?: return
         val ep = stream?.episode ?: return
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
         val pos = if (finished) dur else player.currentPosition
         if (pos < 3_000 && !finished) return
-        c.appScope.launch { c.library.record(a, ep, pos, dur) }
+        val a = anime
+        c.appScope.launch {
+            runCatching {
+                // Offline cold start: detail anime belum ter-cache (anime == null), tetapi
+                // progres tetap harus tersimpan dari animeId + episode + metadata unduhan.
+                if (a != null) c.library.record(a, ep, pos, dur)
+                else c.library.recordProgress(animeId, ep, pos, dur)
+            }
+        }
+    }
+
+    /**
+     * Layar pemutar keluar komposisi (mis. Detail/notifikasi didorong di atasnya).
+     * Jeda supaya tidak ada audio hantu; audio latar & PiP tetap diizinkan.
+     */
+    fun onScreenLeft(keepAudio: Boolean = false) {
+        saveProgress()
+        if (!keepAudio && !backgroundAudioActive && player.isPlaying) player.pause()
     }
 
     /**

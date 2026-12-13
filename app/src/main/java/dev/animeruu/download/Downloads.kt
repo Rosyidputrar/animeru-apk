@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
+import androidx.media3.exoplayer.scheduler.PlatformScheduler
 import androidx.media3.exoplayer.scheduler.Requirements
 import androidx.media3.exoplayer.scheduler.Scheduler
 import dev.animeruu.AnimeruuApp
@@ -38,6 +39,7 @@ data class DownloadItem(
 ) {
     val completed get() = state == Download.STATE_COMPLETED
     val failed get() = state == Download.STATE_FAILED
+    val queued get() = state == Download.STATE_QUEUED
     val active get() = state == Download.STATE_DOWNLOADING || state == Download.STATE_QUEUED || state == Download.STATE_RESTARTING
 }
 
@@ -81,9 +83,16 @@ class DownloadRepository(
     }
 
     fun retry(meta: DownloadEntity) {
-        val req = DownloadRequest.Builder(meta.episodeId, Uri.parse(meta.url)).setCustomCacheKey(meta.url).build()
+        val req = DownloadRequest.Builder(meta.episodeId, Uri.parse(meta.url))
+            .setCustomCacheKey(meta.url)
+            .setData("${meta.animeTitle} · Ep ${meta.episodeLabel}".toByteArray())
+            .build()
         DownloadService.sendAddDownload(context, AnimeruuDownloadService::class.java, req, false)
     }
+
+    /** Lanjutkan antrean yang tertunda (mis. setelah proses mati / reboot / tombol "Lanjutkan"). */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun resume() = DownloadService.sendResumeDownloads(context, AnimeruuDownloadService::class.java, false)
 
     /** Status unduhan berjalan diperbarui periodik (progress tidak dipancarkan listener). */
     private val ticker: Flow<Map<String, Download>> = flow {
@@ -135,7 +144,8 @@ class AnimeruuDownloadService : DownloadService(
         return mgr
     }
 
-    override fun getScheduler(): Scheduler? = null
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    override fun getScheduler(): Scheduler? = PlatformScheduler(this, JOB_ID)
 
     override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification {
         val msg = when {
@@ -149,5 +159,7 @@ class AnimeruuDownloadService : DownloadService(
     companion object {
         const val CHANNEL = "downloads"
         const val FOREGROUND_ID = 7
+        /** JobScheduler id untuk PlatformScheduler (Wi‑Fi/charging requirement). */
+        const val JOB_ID = 8
     }
 }

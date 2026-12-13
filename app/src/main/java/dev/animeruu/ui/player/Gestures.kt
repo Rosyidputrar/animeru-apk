@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,11 +65,15 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.graphicsLayer
 import dev.animeruu.core.formatDuration
 import dev.animeruu.feature.IntroRange
+import dev.animeruu.ui.components.rememberTouchExplorationEnabled
 import dev.animeruu.ui.components.springClick
 import dev.animeruu.ui.theme.Motion
 import dev.animeruu.ui.theme.Palette
@@ -118,7 +123,14 @@ fun SeekGestureLayer(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Detektor sendiri: tap vs tahan diputuskan dari STEMPEL WAKTU event (turun→angkat),
         // bukan timer jam dinding — tetap benar walau main thread sedang tersendat.
-        var gestureMod = Modifier.fillMaxSize().pointerInput(Unit) {
+        var gestureMod = Modifier.fillMaxSize()
+            .semantics {
+                contentDescription = "Area video"
+                // Kontrol auto-hide: satu-satunya node saat kontrol tersembunyi tetap
+                // menyediakan aksi agar pengguna TalkBack bisa memunculkannya kembali.
+                onClick(label = "Tampilkan kontrol") { onToggle(); true }
+            }
+            .pointerInput(Unit) {
             val longPress = viewConfiguration.longPressTimeoutMillis
             val doubleTap = viewConfiguration.doubleTapTimeoutMillis
             awaitEachGesture {
@@ -242,11 +254,11 @@ fun IntroButton(visible: Boolean, learned: Boolean, onClick: () -> Unit, modifie
         exit = fadeOut(Motion.gentle()) + slideOutHorizontally(Motion.gentle()) { it / 2 },
     ) {
         Row(
-            Modifier.springClick(pressedScale = 0.92f, haptic = true, onClick = onClick)
+            Modifier.heightIn(min = 48.dp).springClick(pressedScale = 0.92f, haptic = true, onClick = onClick)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color.Black.copy(alpha = 0.55f))
                 .border(1.dp, if (learned) Palette.Accent.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 14.dp, vertical = 9.dp),
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(if (learned) "Lewati intro" else "Lewati 85 dtk", style = MaterialTheme.typography.labelLarge, color = Color.White)
@@ -301,7 +313,7 @@ fun IntroPromptChip(
                     ChipAction("Tonton intro") { onWatch(p.backTo) }
                 }
             }
-            Box(Modifier.size(36.dp).springClick(pressedScale = 0.85f, onClick = onDismiss), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).springClick(pressedScale = 0.85f, onClick = onDismiss), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.Close, "Tutup", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
             }
         }
@@ -310,11 +322,13 @@ fun IntroPromptChip(
 
 @Composable
 private fun ChipAction(text: String, onClick: () -> Unit) {
-    Text(
-        text, style = MaterialTheme.typography.labelLarge, color = Color.White,
-        modifier = Modifier.springClick(pressedScale = 0.92f, haptic = true, onClick = onClick)
-            .clip(RoundedCornerShape(8.dp)).background(Palette.Accent).padding(horizontal = 12.dp, vertical = 7.dp),
-    )
+    Box(
+        Modifier.heightIn(min = 48.dp).springClick(pressedScale = 0.92f, haptic = true, onClick = onClick)
+            .clip(RoundedCornerShape(8.dp)).background(Palette.AccentDeep).padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge, color = Color.White)
+    }
 }
 
 /**
@@ -347,10 +361,14 @@ fun SeekStepIcon(forward: Boolean, stepSec: Int, size: androidx.compose.ui.unit.
  */
 @Composable
 fun LockLayer(onUnlock: () -> Unit, hint: Int) {
+    val touchExploration = rememberTouchExplorationEnabled()
     var shown by remember { mutableStateOf(true) }
     var poke by remember { mutableStateOf(0) }
     LaunchedEffect(hint) { if (hint > 0) { shown = true; poke++ } }
-    LaunchedEffect(shown, poke) { if (shown) { delay(3_000); shown = false } }
+    // Hint boleh hilang, tetapi tombol gembok tetap ada agar selalu bisa difokus TalkBack.
+    LaunchedEffect(shown, poke, touchExploration) {
+        if (shown && !touchExploration) { delay(3_000); shown = false }
+    }
     Box(
         Modifier.fillMaxSize().pointerInput(Unit) {
             // Telan semua sentuhan (termasuk geser) supaya tidak sampai ke video.
@@ -364,20 +382,16 @@ fun LockLayer(onUnlock: () -> Unit, hint: Int) {
             }
         }
     ) {
-        AnimatedVisibility(
-            shown, Modifier.align(Alignment.CenterStart).padding(start = 36.dp),
-            enter = fadeIn() + scaleIn(Motion.press(), initialScale = 0.85f), exit = fadeOut(),
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.size(56.dp).springClick(pressedScale = 0.85f, haptic = true, onClick = onUnlock)
-                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).border(0.5.dp, Color.White.copy(alpha = 0.25f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.Lock, "Buka kunci layar", tint = Color.White, modifier = Modifier.size(26.dp)) }
-                Spacer(Modifier.height(6.dp))
+        Column(Modifier.align(Alignment.CenterStart).padding(start = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.size(56.dp).springClick(pressedScale = 0.85f, haptic = true, contentDescription = "Buka kunci layar", onClick = onUnlock)
+                    .clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).border(0.5.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.Lock, null, tint = Color.White, modifier = Modifier.size(26.dp)) }
+            AnimatedVisibility(shown, enter = fadeIn(), exit = fadeOut()) {
                 Text(
                     "Ketuk gembok untuk membuka", style = MaterialTheme.typography.labelSmall, color = Color.White,
-                    modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 8.dp, vertical = 3.dp),
+                    modifier = Modifier.padding(top = 6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }

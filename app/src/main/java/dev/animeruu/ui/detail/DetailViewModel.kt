@@ -223,6 +223,12 @@ class DetailViewModel(private val c: AppContainer, val animeId: String) : ViewMo
 
     fun retryEpisodes() = if (episodes.items.isEmpty()) resetEpisodes() else loadAfter()
 
+    /** Episode berikutnya untuk CTA "Lanjutkan" setelah episode terakhir selesai 95%. */
+    fun nextEpisodeAfter(number: Double?): Episode? {
+        val n = number ?: return null
+        return c.anime.nextEpisodeAfter(animeId, n)
+    }
+
     fun toggleFavorite() {
         val a = header ?: return
         viewModelScope.launch {

@@ -122,6 +122,12 @@ class AppContainer(private val app: Application) {
         appScope.launch {
             settings.settings.map { it.wifiOnlyDownloads }.distinctUntilChanged().collect { downloads.setWifiOnly(it) }
         }
+        // Unduhan yang mengantre sebelum proses mati/reboot tidak boleh "Menunggu…" selamanya.
+        // Cek metadata dulu (murah) supaya DownloadManager tidak diinisialisasi saat tidak perlu.
+        appScope.launch {
+            val hasDownloads = runCatching { db.downloads().count() }.getOrDefault(0) > 0
+            if (hasDownloads) runCatching { downloads.resume() }
+        }
     }
 
     fun isUnmetered(): Boolean {

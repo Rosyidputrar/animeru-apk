@@ -8,6 +8,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -144,12 +146,16 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
             val r = c.anime.search(state.query, state.genre, page)
             if (gen != generation) return
             val merged = (state.items + r.items).distinctBy { it.id }
+            val next = if (r.hasNext) (r.nextPage ?: (page + 1)) else null
             state = state.copy(
                 items = merged,
-                nextPage = if (r.hasNext) (r.nextPage ?: (page + 1)) else null,
+                nextPage = next,
                 loading = false,
-                stale = r.stale,
+                stale = r.stale || state.stale,
             )
+            // Filter q+genre bisa membuat satu halaman kosong; lanjutkan otomatis sampai
+            // ada hasil atau server menyatakan habis, agar tidak muncul empty-state palsu.
+            if (merged.isEmpty() && next != null) loadMore()
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
             if (gen != generation) return
@@ -180,7 +186,7 @@ fun ExploreScreen(vm: ExploreViewModel, openAnime: (Anime, String?) -> Unit, foc
         Spacer(Modifier.height(14.dp))
         SearchField(s.query, vm::setQuery, fr, onDone = { focus.clearFocus() })
         Spacer(Modifier.height(12.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup()) {
             item { Pill("Semua", s.genre == null, { vm.setGenre(null) }) }
             items(GENRES, key = { it }) { g -> Pill(g, s.genre == g, { vm.setGenre(g) }) }
         }
@@ -190,7 +196,9 @@ fun ExploreScreen(vm: ExploreViewModel, openAnime: (Anime, String?) -> Unit, foc
                 s.items.isEmpty() && s.error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     ErrorState(s.error, onRetry = vm::retry, modifier = Modifier.padding(top = 40.dp))
                 }
-                s.items.isEmpty() && !s.loading -> StateMessage(
+                // Jangan tampilkan "Tidak ada hasil" selama masih ada halaman berikutnya:
+                // hasil q+genre bisa saja baru muncul di halaman 2+.
+                s.items.isEmpty() && !s.loading && s.nextPage == null -> StateMessage(
                     Icons.Rounded.SearchOff,
                     "Tidak ada hasil",
                     buildString {
@@ -246,7 +254,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, fr: FocusRequ
     var focused by remember { mutableStateOf(false) }
     val glow by animateFloatAsState(if (focused) 1f else 0f, Motion.snappy(), label = "glow")
     Row(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(50.dp)
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().heightIn(min = 50.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Palette.SurfaceHigh)
             .border(1.dp, Palette.Accent.copy(alpha = 0.12f + 0.5f * glow), RoundedCornerShape(16.dp))
@@ -269,10 +277,9 @@ private fun SearchField(value: String, onChange: (String) -> Unit, fr: FocusRequ
             )
         }
         AnimatedVisibility(value.isNotEmpty(), enter = scaleIn(Motion.press()) + fadeIn(), exit = scaleOut() + fadeOut()) {
-            Icon(
-                Icons.Rounded.Close, "Hapus", tint = Palette.TextDim,
-                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(14.dp)).springClick { onChange("") }.padding(4.dp),
-            )
+            Box(Modifier.size(48.dp).springClick(contentDescription = "Hapus pencarian") { onChange("") }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Close, null, tint = Palette.TextDim, modifier = Modifier.size(22.dp))
+            }
         }
     }
 }
