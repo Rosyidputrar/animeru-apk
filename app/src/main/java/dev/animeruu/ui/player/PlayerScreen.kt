@@ -460,18 +460,10 @@ private fun VideoBox(
                                 modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Warning).padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
-                        // Portrait: chip prev/next dipindah ke InfoPanel di bawah video.
-                        // Di 360 dp / font 200% chip berlabel menabrak tombol play.
+                        // Episode prev/next hanya di InfoPanel (portrait) dan tombol
+                        // kontekstual saat episode hampir selesai. Chip permanen di bar
+                        // fullscreen dihapus karena menutupi area video.
                         if (fullscreen) {
-                            // Time di kiri, chip episode di tengah, keluar fullscreen di kanan.
-                            Spacer(Modifier.weight(1f))
-                            if (vm.stream?.prev != null) {
-                                EpisodeNavChip(Icons.Rounded.SkipPrevious, "Sebelumnya", vm::playPrev)
-                                Spacer(Modifier.width(4.dp))
-                            }
-                            if (vm.stream?.next != null) {
-                                EpisodeNavChip(Icons.Rounded.SkipNext, "Berikutnya", vm::playNext)
-                            }
                             Spacer(Modifier.weight(1f))
                             CtrlIcon(Icons.Rounded.FullscreenExit, "Keluar layar penuh", onFullscreen)
                         }
@@ -642,22 +634,6 @@ private fun SeekBar(
                 }
             }
             drawCircle(Color.White, thumb.toPx() / 2, Offset(size.width * frac.coerceIn(0f, 1f), y))
-        }
-    }
-}
-
-@Composable
-private fun EpisodeNavChip(icon: ImageVector, label: String, onClick: () -> Unit) {
-    val compact = LocalDensity.current.fontScale >= 1.5f
-    Row(
-        Modifier.heightIn(min = 48.dp).springClick(contentDescription = label) { onClick() }
-            .clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = if (compact) 10.dp else 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
-        if (!compact) {
-            Spacer(Modifier.width(4.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White)
         }
     }
 }
