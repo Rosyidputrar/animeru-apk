@@ -81,6 +81,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,6 +127,7 @@ import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import dev.animeruu.core.formatDuration
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import dev.animeruu.container
 import dev.animeruu.data.repo.IntroMode
@@ -149,10 +151,17 @@ import kotlinx.coroutines.launch
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
+/**
+ * Hook khusus preview/screenshot test. Bila non-null, PlayerScreen memakai flow ini
+ * dan melewati `AnimeruuApp`/Activity. Produksi selalu null.
+ */
+val LocalPlayerPreviewSettings = staticCompositionLocalOf<Flow<Settings>?> { null }
+
 @Composable
 fun PlayerScreen(vm: PlayerViewModel, onBack: () -> Unit) {
     val ctx = LocalContext.current
-    val activity = ctx as? Activity
+    val previewSettings = LocalPlayerPreviewSettings.current
+    val activity = if (previewSettings != null) null else ctx as? Activity
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val view = LocalView.current
 
@@ -180,7 +189,8 @@ fun PlayerScreen(vm: PlayerViewModel, onBack: () -> Unit) {
     }
     // Pause + simpan posisi saat aplikasi ke latar belakang.
     val owner = LocalLifecycleOwner.current
-    val bgAudio by ctx.container.settings.settings.map { it.backgroundAudio }.collectAsStateWithLifecycle(false)
+    val settingsFlow = previewSettings ?: ctx.container.settings.settings
+    val bgAudio by settingsFlow.map { it.backgroundAudio }.collectAsStateWithLifecycle(false)
     val bgAudioState = androidx.compose.runtime.rememberUpdatedState(bgAudio)
     DisposableEffect(owner) {
         val obs = LifecycleEventObserver { _, e ->
@@ -203,7 +213,7 @@ fun PlayerScreen(vm: PlayerViewModel, onBack: () -> Unit) {
             if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
     var sheet by remember { mutableStateOf(false) }
-    val settings by ctx.container.settings.settings.collectAsStateWithLifecycle(Settings())
+    val settings by settingsFlow.collectAsStateWithLifecycle(Settings())
     var videoRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     val inPip = rememberPipState(vm, enabled = settings.autoPip && vm.phase == PlayerPhase.Playing, sourceRect = videoRect)
     // Layar pemutar keluar komposisi (mis. Detail/notifikasi didorong di atasnya) → pause.
