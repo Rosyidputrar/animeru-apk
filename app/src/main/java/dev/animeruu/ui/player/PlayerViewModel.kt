@@ -247,8 +247,14 @@ class PlayerViewModel(
         )
         .setCustomLayout(dev.animeruu.playback.PlaybackCommands.layout())
         .setCallback(object : MediaSession.Callback {
-            override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
-                MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+                // Tolak aplikasi pihak ketiga: metadata tontonan tidak boleh bocor dan
+                // playback tidak boleh dikendalikan dari luar.
+                val trusted = controller.isTrusted ||
+                    controller.packageName == app.packageName ||
+                    controller.packageName == "android"
+                if (!trusted) return MediaSession.ConnectionResult.reject()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(
                         MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                             .add(dev.animeruu.playback.PlaybackCommands.back)
@@ -257,6 +263,7 @@ class PlayerViewModel(
                     )
                     .setCustomLayout(dev.animeruu.playback.PlaybackCommands.layout())
                     .build()
+            }
 
             override fun onCustomCommand(
                 session: MediaSession,

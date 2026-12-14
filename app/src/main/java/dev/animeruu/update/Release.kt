@@ -46,7 +46,22 @@ fun GhRelease.toInfo(): ReleaseInfo? {
     if (draft || prerelease) return null
     val tag = tag_name?.trim().orEmpty()
     val v = Version.parse(tag) ?: return null
-    val apk = assets.firstOrNull { it.name?.endsWith(".apk", true) == true && it.browser_download_url != null } ?: return null
+    // Jangan menerima aset sembarangan: hanya APK dari host GitHub, dengan checksum.
+    // Ini mencegah rilis multi-APK memilih aset ABI yang salah atau URL asing.
+    val candidates = assets.filter { a ->
+        val assetName = a.name ?: return@filter false
+        val url = a.browser_download_url ?: return@filter false
+        val digest = a.digest ?: return@filter false
+        assetName.endsWith(".apk", ignoreCase = true) &&
+            (url.startsWith("https://github.com/") || url.startsWith("https://objects.githubusercontent.com/")) &&
+            digest.startsWith("sha256:", ignoreCase = true)
+    }
+    val apk = candidates.firstOrNull { it.name?.contains("universal", ignoreCase = true) == true }
+        ?: candidates.firstOrNull { it.name?.startsWith("Animeruu-", ignoreCase = true) == true }
+        ?: candidates.firstOrNull()
+        ?: return null
+    val apkName = apk.name ?: return null
+    val apkUrl = apk.browser_download_url ?: return null
     return ReleaseInfo(
         version = v.toString(),
         tag = tag,
@@ -54,10 +69,10 @@ fun GhRelease.toInfo(): ReleaseInfo? {
         notes = cleanNotes(body.orEmpty()),
         publishedAt = published_at,
         pageUrl = html_url,
-        apkUrl = apk.browser_download_url!!,
-        apkName = apk.name!!,
+        apkUrl = apkUrl,
+        apkName = apkName,
         sizeBytes = apk.size,
-        sha256 = apk.digest?.takeIf { it.startsWith("sha256:", true) }?.substringAfter(':')?.lowercase(),
+        sha256 = apk.digest?.substringAfter(':')?.lowercase(),
     )
 }
 

@@ -40,7 +40,12 @@ class PlaybackService : MediaSessionService() {
         })
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = PlaybackSessions.current
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        // Hanya aplikasi ini dan controller sistem (notifikasi, lockscreen, Bluetooth)
+        // yang boleh membaca/mengontrol session.
+        val trusted = controllerInfo.isTrusted || controllerInfo.packageName == packageName
+        return if (trusted) PlaybackSessions.current else null
+    }
 
     override fun onTaskRemoved(rootIntent: android.content.Intent?) {
         // Aplikasi digeser dari Recent: jangan tinggalkan suara/notifikasi hantu.

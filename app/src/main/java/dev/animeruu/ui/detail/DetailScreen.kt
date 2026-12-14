@@ -539,7 +539,13 @@ private fun OrderToggle(order: EpisodeOrder, enabled: Boolean, onChange: (Episod
                 .border(1.5.dp, Palette.Accent, RoundedCornerShape(10.dp))
         )
         Row(Modifier.fillMaxSize().selectableGroup()) {
-            listOf(EpisodeOrder.NEWEST to "Terbaru", EpisodeOrder.OLDEST to "Dari awal").forEach { (o, l) ->
+            // Pada font besar, "Dari awal" tidak muat di setengah lebar; pakai label pendek
+            // agar tidak terpotong di tengah kata.
+            val compact = LocalDensity.current.fontScale >= 1.5f
+            listOf(
+                EpisodeOrder.NEWEST to if (compact) "Baru" else "Terbaru",
+                EpisodeOrder.OLDEST to if (compact) "Awal" else "Dari awal",
+            ).forEach { (o, l) ->
                 Box(
                     Modifier.weight(1f).fillMaxHeight()
                         .springClick(
