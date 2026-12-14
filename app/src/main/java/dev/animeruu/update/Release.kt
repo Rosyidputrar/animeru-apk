@@ -38,6 +38,8 @@ data class ReleaseInfo(
     val apkName: String,
     val sizeBytes: Long,
     val sha256: String?,
+    /** Diisi setelah APK dibaca (restore/verify); GitHub API tidak menyediakannya. */
+    val versionCode: Long? = null,
 )
 
 fun GhRelease.toInfo(): ReleaseInfo? {
