@@ -452,7 +452,6 @@ private fun VideoBox(
                             "${formatDuration(position)} / ${formatDuration(duration)}",
                             style = MaterialTheme.typography.labelMedium, color = Color.White,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
                         )
                         // Label "Intro" saat posisi (atau titik geser) berada di dalam tanda kuning.
                         AnimatedVisibility(introMark != null && position in introMark.startMs until introMark.endMs, enter = fadeIn(), exit = fadeOut()) {
@@ -464,15 +463,16 @@ private fun VideoBox(
                         // Portrait: chip prev/next dipindah ke InfoPanel di bawah video.
                         // Di 360 dp / font 200% chip berlabel menabrak tombol play.
                         if (fullscreen) {
-                            Spacer(Modifier.width(6.dp))
+                            // Time di kiri, chip episode di tengah, keluar fullscreen di kanan.
+                            Spacer(Modifier.weight(1f))
                             if (vm.stream?.prev != null) {
                                 EpisodeNavChip(Icons.Rounded.SkipPrevious, "Sebelumnya", vm::playPrev)
                                 Spacer(Modifier.width(4.dp))
                             }
                             if (vm.stream?.next != null) {
                                 EpisodeNavChip(Icons.Rounded.SkipNext, "Berikutnya", vm::playNext)
-                                Spacer(Modifier.width(4.dp))
                             }
+                            Spacer(Modifier.weight(1f))
                             CtrlIcon(Icons.Rounded.FullscreenExit, "Keluar layar penuh", onFullscreen)
                         }
                     }
