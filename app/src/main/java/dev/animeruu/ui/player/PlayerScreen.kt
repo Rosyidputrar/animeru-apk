@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -81,6 +82,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,6 +128,7 @@ import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import dev.animeruu.core.formatDuration
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import dev.animeruu.container
 import dev.animeruu.data.repo.IntroMode
@@ -149,10 +152,17 @@ import kotlinx.coroutines.launch
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
+/**
+ * Hook khusus preview/screenshot test. Bila non-null, PlayerScreen memakai flow ini
+ * dan melewati `AnimeruuApp`/Activity. Produksi selalu null.
+ */
+val LocalPlayerPreviewSettings = staticCompositionLocalOf<Flow<Settings>?> { null }
+
 @Composable
 fun PlayerScreen(vm: PlayerViewModel, onBack: () -> Unit) {
     val ctx = LocalContext.current
-    val activity = ctx as? Activity
+    val previewSettings = LocalPlayerPreviewSettings.current
+    val activity = if (previewSettings != null) null else ctx as? Activity
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val view = LocalView.current
 
@@ -180,7 +190,8 @@ fun PlayerScreen(vm: PlayerViewModel, onBack: () -> Unit) {
     }
     // Pause + simpan posisi saat aplikasi ke latar belakang.
     val owner = LocalLifecycleOwner.current
-    val bgAudio by ctx.container.settings.settings.map { it.backgroundAudio }.collectAsStateWithLifecycle(false)
+    val settingsFlow = previewSettings ?: ctx.container.settings.settings
+    val bgAudio by settingsFlow.map { it.backgroundAudio }.collectAsStateWithLifecycle(false)
     val bgAudioState = androidx.compose.runtime.rememberUpdatedState(bgAudio)
     DisposableEffect(owner) {
         val obs = LifecycleEventObserver { _, e ->
@@ -203,7 +214,7 @@ fun PlayerScreen(vm: PlayerViewModel, onBack: () -> Unit) {
             if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
     var sheet by remember { mutableStateOf(false) }
-    val settings by ctx.container.settings.settings.collectAsStateWithLifecycle(Settings())
+    val settings by settingsFlow.collectAsStateWithLifecycle(Settings())
     var videoRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     val inPip = rememberPipState(vm, enabled = settings.autoPip && vm.phase == PlayerPhase.Playing, sourceRect = videoRect)
     // Layar pemutar keluar komposisi (mis. Detail/notifikasi didorong di atasnya) → pause.
@@ -386,7 +397,9 @@ private fun VideoBox(
                         )
                 )
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = if (fullscreen) 28.dp else 8.dp, vertical = if (fullscreen) 16.dp else 6.dp)
+                    Modifier.fillMaxWidth()
+                        .then(if (fullscreen) Modifier.displayCutoutPadding() else Modifier)
+                        .padding(horizontal = if (fullscreen) 28.dp else 8.dp, vertical = if (fullscreen) 16.dp else 6.dp)
                         .onGloballyPositioned { topRowPx = it.size.height },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -427,7 +440,11 @@ private fun VideoBox(
                     }
                     StepButton(forward = true, stepSec = stepSec) { seekBy(seekStepMs) }
                 }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = if (fullscreen) 28.dp else 12.dp, vertical = if (fullscreen) 18.dp else 4.dp)) {
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .then(if (fullscreen) Modifier.displayCutoutPadding() else Modifier)
+                        .padding(horizontal = if (fullscreen) 28.dp else 12.dp, vertical = if (fullscreen) 18.dp else 4.dp)
+                ) {
                     // Rentang intro seri ini ditandai di seek bar (kuning) bila sudah disimpan.
                     val introMark = vm.intro?.takeIf { vm.introMode != IntroMode.OFF && duration > 0 && it.startMs < duration }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -435,7 +452,6 @@ private fun VideoBox(
                             "${formatDuration(position)} / ${formatDuration(duration)}",
                             style = MaterialTheme.typography.labelMedium, color = Color.White,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
                         )
                         // Label "Intro" saat posisi (atau titik geser) berada di dalam tanda kuning.
                         AnimatedVisibility(introMark != null && position in introMark.startMs until introMark.endMs, enter = fadeIn(), exit = fadeOut()) {
@@ -444,16 +460,13 @@ private fun VideoBox(
                                 modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Warning).padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
-                        Spacer(Modifier.width(6.dp))
-                        if (vm.stream?.prev != null) {
-                            EpisodeNavChip(Icons.Rounded.SkipPrevious, "Sebelumnya", vm::playPrev)
-                            Spacer(Modifier.width(4.dp))
+                        // Episode prev/next hanya di InfoPanel (portrait) dan tombol
+                        // kontekstual saat episode hampir selesai. Chip permanen di bar
+                        // fullscreen dihapus karena menutupi area video.
+                        if (fullscreen) {
+                            Spacer(Modifier.weight(1f))
+                            CtrlIcon(Icons.Rounded.FullscreenExit, "Keluar layar penuh", onFullscreen)
                         }
-                        if (vm.stream?.next != null) {
-                            EpisodeNavChip(Icons.Rounded.SkipNext, "Berikutnya", vm::playNext)
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        if (fullscreen) CtrlIcon(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Keluar layar penuh", onFullscreen)
                     }
                     SeekBar(
                         position = position, duration = duration, buffered = buffered, intro = introMark,
@@ -467,7 +480,9 @@ private fun VideoBox(
         // Lanskap: "Lewati intro" tampil walau kontrol tersembunyi, di atas kolom kontrol
         // (48+48+padding 18×2 = 132 dp). Di potret, chip dipindah ke InfoPanel di bawah video
         // agar tidak menabrak baris transport tengah pada video 16:9 yang pendek.
-        val introSpot = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 132.dp)
+        val introSpot = Modifier.align(Alignment.BottomEnd)
+            .displayCutoutPadding()
+            .padding(end = 28.dp, bottom = 132.dp)
         if (fullscreen && vm.phase == PlayerPhase.Playing && vm.introMode != IntroMode.OFF && !locked) {
             if (!vm.introSkipped) {
                 val r = vm.intro
@@ -621,22 +636,6 @@ private fun SeekBar(
                 }
             }
             drawCircle(Color.White, thumb.toPx() / 2, Offset(size.width * frac.coerceIn(0f, 1f), y))
-        }
-    }
-}
-
-@Composable
-private fun EpisodeNavChip(icon: ImageVector, label: String, onClick: () -> Unit) {
-    val compact = LocalDensity.current.fontScale >= 1.5f
-    Row(
-        Modifier.heightIn(min = 48.dp).springClick(contentDescription = label) { onClick() }
-            .clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.14f)).padding(horizontal = if (compact) 10.dp else 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
-        if (!compact) {
-            Spacer(Modifier.width(4.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White)
         }
     }
 }
@@ -834,6 +833,9 @@ private fun InfoPanel(vm: PlayerViewModel, onSettings: () -> Unit) {
 /** Tombol navigasi episode di panel info (potret): nonaktif di ujung daftar. */
 @Composable
 private fun EpisodeNavButton(icon: ImageVector, label: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    // Di font besar label satu kata ("Sebelumnya") pecah di tengah. Ikon + a11y
+    // description lebih baik daripada teks terpotong.
+    val compact = LocalDensity.current.fontScale >= 1.5f
     Row(
         modifier
             .heightIn(min = 48.dp)
@@ -841,14 +843,16 @@ private fun EpisodeNavButton(icon: ImageVector, label: String, enabled: Boolean,
             .background(Palette.SurfaceHigh)
             .border(0.5.dp, Palette.Stroke, RoundedCornerShape(12.dp))
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .springClick(haptic = true, enabled = enabled, onClick = onClick)
+            .springClick(haptic = true, enabled = enabled, contentDescription = if (compact) label else null, onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         Icon(icon, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Text)
+        if (!compact) {
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Text, maxLines = 1)
+        }
     }
 }
 

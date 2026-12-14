@@ -1,12 +1,16 @@
 package dev.animeruu.data.repo
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 /** Perilaku "Lewati intro" di pemutar. */
 enum class IntroMode {
@@ -40,7 +44,11 @@ data class Settings(
 
 val SEEK_STEPS = listOf(5, 10, 15)
 
-private val Context.store by preferencesDataStore("settings")
+private val Context.store by preferencesDataStore(
+    name = "settings",
+    // File korup (mis. proses mati saat menulis) tidak boleh membuat app crash berulang.
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 class SettingsRepository(private val context: Context) {
     private val kQuality = intPreferencesKey("quality")
@@ -56,7 +64,9 @@ class SettingsRepository(private val context: Context) {
     private val kBgAudio = booleanPreferencesKey("background_audio")
     private val kSeekStep = intPreferencesKey("seek_step_sec")
 
-    val settings: Flow<Settings> = context.store.data.map {
+    val settings: Flow<Settings> = context.store.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .map {
         Settings(
             preferredHeight = it[kQuality] ?: 0,
             downloadHeight = it[kDlQuality] ?: 480,

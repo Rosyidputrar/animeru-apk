@@ -22,7 +22,7 @@ class UpdateLogicTest {
     }
 
     @Test fun releaseNeedsApkAndSkipsPrerelease() {
-        val apk = GhAsset("Animeruu-1.1.0.apk", "https://x/a.apk", 2_500_000, digest = "sha256:ABCD")
+        val apk = GhAsset("Animeruu-1.1.0.apk", "https://github.com/o/r/releases/download/v1.1.0/Animeruu-1.1.0.apk", 2_500_000, digest = "sha256:ABCD")
         val r = GhRelease("v1.1.0", "", "## What's Changed\n* PiP by @me in https://github.com/o/r/pull/1\n\n**Full Changelog**: https://github.com/o/r/compare/a...b", assets = listOf(apk)).toInfo()!!
         assertEquals("1.1.0", r.version)
         assertEquals("abcd", r.sha256)
