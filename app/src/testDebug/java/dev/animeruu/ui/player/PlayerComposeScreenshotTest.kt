@@ -4,7 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import android.os.Looper
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.onRoot
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
@@ -67,6 +69,42 @@ class PlayerComposeScreenshotTest {
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/player-fullscreen.png")
     }
 
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+    fun playerPortrait360() {
+        compose.setContent {
+            PreviewHost()
+        }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/player-portrait-360.png")
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+    fun playerPortrait360Font200() {
+        compose.setContent {
+            val d = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(d.density, 2f)) {
+                PreviewHost()
+            }
+        }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/player-portrait-360-font200.png")
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w891dp-h411dp-land-xxhdpi")
+    fun playerFullscreenFont200() {
+        compose.setContent {
+            val d = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(d.density, 2f)) {
+                PreviewHost()
+            }
+        }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/player-fullscreen-font200.png")
+    }
+
     @Composable
     private fun PreviewHost() {
         val vm = remember { rememberPreviewVm() }
@@ -93,6 +131,7 @@ class PlayerComposeScreenshotTest {
             thumbUrl = null,
             isNew = false,
         )
+        val prev = episode.copy(id = "ep-0", number = 0.0, numberLabel = "0", title = "Episode 0")
         val next = episode.copy(id = "ep-2", number = 2.0, numberLabel = "2", title = "Episode 2")
         val sources = listOf(
             StreamSource("1", "Nanime", "720p", 720, "https://example.invalid/720.mp4", 128.0, true),
@@ -111,7 +150,7 @@ class PlayerComposeScreenshotTest {
             genres = listOf("Comedy"),
             views = 126_500,
         )
-        val stream = StreamInfo(episode, next, sources, prev = null)
+        val stream = StreamInfo(episode, next, sources, prev = prev)
 
         val vm = mockk<PlayerViewModel>(relaxed = true)
         val player = mockk<ExoPlayer>(relaxed = true)
