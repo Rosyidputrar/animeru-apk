@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.util.NotificationUtil
+import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.Cache
@@ -14,6 +15,7 @@ import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
+import androidx.media3.exoplayer.scheduler.PlatformScheduler
 import androidx.media3.exoplayer.scheduler.Requirements
 import androidx.media3.exoplayer.scheduler.Scheduler
 import dev.animeruu.AnimeruuApp
@@ -30,14 +32,34 @@ import kotlinx.coroutines.delay
 import java.io.File
 import java.util.concurrent.Executors
 
+/** Grace sebelum metadata tanpa entri Media3 disebut “hilang” (request baru masih indexing). */
+const val DOWNLOAD_INDEX_GRACE_MS = 3_000L
+
+internal fun downloadPendingIndex(inIndex: Boolean, createdAt: Long, now: Long, graceMs: Long = DOWNLOAD_INDEX_GRACE_MS): Boolean =
+    !inIndex && now >= createdAt && now - createdAt <= graceMs
+
+/** State Media3 yang berarti masih ada pekerjaan/antrean (STOPPED hanya bila tanpa stop reason). */
+@android.annotation.SuppressLint("UnsafeOptInUsageError")
+internal fun isUnfinishedDownload(state: Int, stopReason: Int): Boolean =
+    state == Download.STATE_QUEUED || state == Download.STATE_DOWNLOADING ||
+        state == Download.STATE_RESTARTING ||
+        (state == Download.STATE_STOPPED && stopReason == Download.STOP_REASON_NONE)
+
 data class DownloadItem(
     val meta: DownloadEntity,
     val state: Int,
     val percent: Float,
     val bytes: Long,
+    /** false = metadata Room ada tetapi tidak ada entri di DownloadIndex Media3 (baris yatim). */
+    val inIndex: Boolean = true,
+    /** Request baru yang belum terlihat di index; jangan langsung tampilkan “hilang”. */
+    val pendingIndex: Boolean = false,
 ) {
     val completed get() = state == Download.STATE_COMPLETED
     val failed get() = state == Download.STATE_FAILED
+    val queued get() = state == Download.STATE_QUEUED
+    val missing get() = !inIndex && !pendingIndex
+    val indexing get() = pendingIndex
     val active get() = state == Download.STATE_DOWNLOADING || state == Download.STATE_QUEUED || state == Download.STATE_RESTARTING
 }
 
@@ -49,8 +71,8 @@ class DownloadRepository(
     private val context: Context,
     private val dao: DownloadDao,
     upstream: DataSource.Factory,
+    private val dbProvider: DatabaseProvider = StandaloneDatabaseProvider(context),
 ) {
-    private val dbProvider = StandaloneDatabaseProvider(context)
     val cache: Cache = SimpleCache(File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads"), NoOpCacheEvictor(), dbProvider)
 
     val manager: DownloadManager = DownloadManager(context, dbProvider, cache, upstream, Executors.newFixedThreadPool(2)).apply {
@@ -81,9 +103,33 @@ class DownloadRepository(
     }
 
     fun retry(meta: DownloadEntity) {
-        val req = DownloadRequest.Builder(meta.episodeId, Uri.parse(meta.url)).setCustomCacheKey(meta.url).build()
+        val req = DownloadRequest.Builder(meta.episodeId, Uri.parse(meta.url))
+            .setCustomCacheKey(meta.url)
+            .setData("${meta.animeTitle} · Ep ${meta.episodeLabel}".toByteArray())
+            .build()
         DownloadService.sendAddDownload(context, AnimeruuDownloadService::class.java, req, false)
     }
+
+    /** Lanjutkan antrean yang tertunda (mis. setelah proses mati / reboot / tombol "Lanjutkan"). */
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
+    fun resume() = DownloadService.sendResumeDownloads(context, AnimeruuDownloadService::class.java, false)
+
+    /** Ada unduhan yang belum terminal? Queued/berjalan/restarting/stopped. */
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
+    fun hasUnfinished(): Boolean = runCatching {
+        manager.downloadIndex.getDownloads().use { c ->
+            while (c.moveToNext()) {
+                if (isUnfinishedDownload(c.download.state, c.download.stopReason)) return@use true
+            }
+            false
+        }
+    }.getOrDefault(false)
+
+    /** Ada entri di index Media3? Bila tidak, metadata adalah baris yatim (tidak bisa resume). */
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
+    fun isInIndex(episodeId: String): Boolean = runCatching {
+        manager.downloadIndex.getDownload(episodeId) != null
+    }.getOrDefault(false)
 
     /** Status unduhan berjalan diperbarui periodik (progress tidak dipancarkan listener). */
     private val ticker: Flow<Map<String, Download>> = flow {
@@ -101,13 +147,17 @@ class DownloadRepository(
     }.conflate()
 
     val items: Flow<List<DownloadItem>> = combine(dao.observeAll(), ticker) { metas, states ->
+        val now = System.currentTimeMillis()
         metas.map { m ->
             val d = states[m.episodeId]
+            val inIndex = d != null
             DownloadItem(
                 meta = m,
                 state = d?.state ?: Download.STATE_QUEUED,
                 percent = d?.percentDownloaded?.takeIf { it >= 0 } ?: 0f,
                 bytes = d?.bytesDownloaded ?: 0L,
+                inIndex = inIndex,
+                pendingIndex = downloadPendingIndex(inIndex, m.createdAt, now),
             )
         }
     }
@@ -135,7 +185,8 @@ class AnimeruuDownloadService : DownloadService(
         return mgr
     }
 
-    override fun getScheduler(): Scheduler? = null
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
+    override fun getScheduler(): Scheduler? = PlatformScheduler(this, JOB_ID)
 
     override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification {
         val msg = when {
@@ -149,5 +200,11 @@ class AnimeruuDownloadService : DownloadService(
     companion object {
         const val CHANNEL = "downloads"
         const val FOREGROUND_ID = 7
+        /**
+         * JobScheduler id untuk PlatformScheduler (Wi‑Fi/charging requirement).
+         * Di luar range WorkManager [SchedulerJobIds.WORK_MIN]..[SchedulerJobIds.WORK_MAX]
+         * supaya kedua pemilik tidak saling mengganti job.
+         */
+        const val JOB_ID = SchedulerJobIds.DOWNLOAD_JOB_ID
     }
 }

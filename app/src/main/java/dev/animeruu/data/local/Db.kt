@@ -107,6 +107,9 @@ interface HistoryDao {
     @Query("SELECT * FROM history WHERE animeId = :animeId")
     fun observe(animeId: String): Flow<HistoryEntity?>
 
+    @Query("SELECT * FROM history WHERE animeId = :animeId")
+    suspend fun get(animeId: String): HistoryEntity?
+
     @Upsert suspend fun upsert(e: HistoryEntity)
 
     @Query("DELETE FROM history WHERE animeId = :animeId")
@@ -143,6 +146,9 @@ interface DownloadDao {
 
     @Query("SELECT * FROM downloads WHERE episodeId = :id")
     suspend fun get(id: String): DownloadEntity?
+
+    @Query("SELECT COUNT(*) FROM downloads")
+    suspend fun count(): Int
 
     @Upsert suspend fun upsert(e: DownloadEntity)
 

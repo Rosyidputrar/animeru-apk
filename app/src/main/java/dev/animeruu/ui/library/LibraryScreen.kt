@@ -3,6 +3,7 @@ package dev.animeruu.ui.library
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -56,6 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -125,7 +129,9 @@ class LibraryViewModel(private val c: AppContainer) : ViewModel() {
         job?.cancel()
     }
 
-    fun retryDownload(d: DownloadItem) = c.downloads.retry(d.meta)
+    /** Queued di index = cukup resume; failed/yatim = tambah ulang request dari metadata. */
+    fun retryDownload(d: DownloadItem) =
+        if (d.missing || d.failed) c.downloads.retry(d.meta) else c.downloads.resume()
 
     companion object {
         /** Sedikit lebih lama dari SnackbarDuration.Long (10 dtk). */
@@ -151,6 +157,7 @@ fun LibraryScreen(vm: LibraryViewModel, a: LibraryActions) {
     val hist by vm.history.collectAsStateWithLifecycle()
     val dls by vm.downloads.collectAsStateWithLifecycle()
     val tabs = listOf("Favorit", "Riwayat", "Unduhan")
+    val compactTabs = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
     val pager = rememberPagerState { tabs.size }
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
@@ -169,21 +176,47 @@ fun LibraryScreen(vm: LibraryViewModel, a: LibraryActions) {
         Column(Modifier.fillMaxSize().background(Palette.Bg).statusBarsPadding()) {
             Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Koleksi", style = MaterialTheme.typography.headlineMedium, color = Palette.Text, modifier = Modifier.weight(1f))
-                GlassIconButton(Icons.Rounded.Settings, "Pengaturan", a.openSettings, size = 40.dp)
+                GlassIconButton(Icons.Rounded.Settings, "Pengaturan", a.openSettings)
             }
             Spacer(Modifier.height(16.dp))
             BoxWithConstraints(
-                Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(44.dp).clip(RoundedCornerShape(14.dp))
+                Modifier.padding(horizontal = 20.dp).fillMaxWidth().heightIn(min = 48.dp, max = 56.dp).clip(RoundedCornerShape(14.dp))
                     .background(Palette.Surface).border(0.5.dp, Palette.Stroke, RoundedCornerShape(14.dp)).padding(3.dp)
             ) {
                 val w = maxWidth / tabs.size
                 val x by animateDpAsState(w * (pager.currentPage + pager.currentPageOffsetFraction), Motion.snappy(), label = "tab")
-                Box(Modifier.offset(x = x).width(w).fillMaxHeight().clip(RoundedCornerShape(11.dp)).background(Palette.SurfaceHigher))
-                Row(Modifier.fillMaxSize()) {
+                // Selected state tidak boleh hanya warna: beri garis aksen ≥3:1.
+                // Indikator diukur dari ukuran induk yang sudah dibatasi (tidak ikut menentukan tinggi).
+                Box(Modifier.matchParentSize()) {
+                    Box(
+                        Modifier.offset { androidx.compose.ui.unit.IntOffset(x.roundToPx(), 0) }.width(w).fillMaxHeight().clip(RoundedCornerShape(11.dp))
+                            .background(Palette.SurfaceHigher)
+                            .border(1.5.dp, Palette.Accent, RoundedCornerShape(11.dp))
+                    )
+                }
+                Row(Modifier.fillMaxWidth().selectableGroup()) {
                     tabs.forEachIndexed { i, t ->
                         val count = when (i) { 0 -> favs.size; 1 -> hist.size; else -> dls.size }
-                        Box(Modifier.weight(1f).fillMaxHeight().springClick(haptic = true) { scope.launch { pager.animateScrollToPage(i, animationSpec = Motion.gentle()) } }, contentAlignment = Alignment.Center) {
-                            Text(if (count > 0) "$t  $count" else t, style = MaterialTheme.typography.labelLarge, color = if (pager.currentPage == i) Palette.Text else Palette.TextDim)
+                        Box(
+                            Modifier.weight(1f)
+                                .springClick(
+                                    haptic = true, selected = pager.currentPage == i, role = Role.Tab,
+                                    focusRingColor = Palette.Text, focusShape = RoundedCornerShape(11.dp),
+                                ) {
+                                    scope.launch { pager.animateScrollToPage(i, animationSpec = Motion.gentle()) }
+                                }
+                                // Area sentuh/semantik penuh ≥48 dp; label di-center di dalamnya.
+                                .heightIn(min = 48.dp)
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (compactTabs) t else if (count > 0) "$t  $count" else t,
+                                style = if (compactTabs) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge,
+                                color = if (pager.currentPage == i) Palette.Text else Palette.TextDim,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -236,7 +269,7 @@ private fun HistoryRow(h: HistoryEntity, onPlay: () -> Unit, onRemove: () -> Uni
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))) {
-            AnimeArt(h.animeTitle, h.episodeThumb ?: h.coverUrl, ArtKind.COVER, Modifier.fillMaxSize())
+            AnimeArt(h.animeTitle, h.episodeThumb ?: h.coverUrl ?: h.posterUrl, ArtKind.COVER, Modifier.fillMaxSize())
             Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.4f)).padding(5.dp))
             if (h.durationMs > 0) {
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.25f)))
@@ -249,7 +282,7 @@ private fun HistoryRow(h: HistoryEntity, onPlay: () -> Unit, onRemove: () -> Uni
             Text(if (h.isMovie) "Film" else "Episode ${h.episodeLabel}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
             if (h.durationMs > 0) Text("${formatDuration(h.positionMs)} / ${formatDuration(h.durationMs)}", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
         }
-        Box(Modifier.size(36.dp).springClick(pressedScale = 0.85f, onClick = onRemove), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(48.dp).springClick(pressedScale = 0.85f, onClick = onRemove), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.Close, "Hapus dari riwayat", tint = Palette.TextFaint, modifier = Modifier.size(18.dp))
         }
     }
@@ -273,6 +306,8 @@ private fun DownloadRow(d: DownloadItem, onPlay: () -> Unit, onRemove: () -> Uni
             Spacer(Modifier.height(6.dp))
             when {
                 d.completed -> Text("Siap ditonton offline", style = MaterialTheme.typography.labelMedium, color = Palette.Success)
+                d.indexing -> Text("Menyiapkan…", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
+                d.missing -> Text("File tidak terdaftar — unduh ulang", style = MaterialTheme.typography.labelMedium, color = Palette.Danger)
                 d.failed -> Text("Gagal — ketuk ulang", style = MaterialTheme.typography.labelMedium, color = Palette.Danger)
                 else -> {
                     Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Palette.SurfaceHigher)) {
@@ -284,16 +319,29 @@ private fun DownloadRow(d: DownloadItem, onPlay: () -> Unit, onRemove: () -> Uni
         }
         Spacer(Modifier.width(6.dp))
         when {
-            d.completed -> Box(Modifier.size(38.dp).springClick(pressedScale = 0.85f, onClick = onPlay).clip(CircleShape).background(Palette.AccentBrush), contentAlignment = Alignment.Center) {
+            d.completed -> Box(Modifier.size(48.dp).springClick(pressedScale = 0.85f, onClick = onPlay).clip(CircleShape).background(Palette.AccentBrushDeep), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.PlayArrow, "Putar", tint = Color.White)
             }
-            d.failed -> Box(Modifier.size(38.dp).springClick(pressedScale = 0.85f, onClick = onRetry), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Refresh, "Ulangi", tint = Palette.Text)
+            d.indexing -> CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp)
+            d.missing || d.failed || d.queued -> Box(
+                Modifier.heightIn(min = 48.dp).springClick(pressedScale = 0.9f, haptic = true, onClick = onRetry).padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val label = when {
+                        d.missing -> "Unduh ulang"
+                        d.failed -> "Ulangi"
+                        else -> "Lanjutkan"
+                    }
+                    Icon(Icons.Rounded.Refresh, null, tint = if (d.failed || d.missing) Palette.Text else Palette.Accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(label, style = MaterialTheme.typography.labelMedium, color = if (d.failed || d.missing) Palette.Text else Palette.Accent)
+                }
             }
-            d.active -> CircularProgressIndicator(Modifier.size(20.dp), color = Palette.Accent, strokeWidth = 2.dp)
+            d.active -> CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp)
             else -> Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.TextFaint)
         }
-        Box(Modifier.size(36.dp).springClick(pressedScale = 0.85f, onClick = onRemove), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(48.dp).springClick(pressedScale = 0.85f, onClick = onRemove), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.Delete, "Hapus unduhan", tint = Palette.TextFaint, modifier = Modifier.size(18.dp))
         }
     }

@@ -8,6 +8,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -34,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -92,6 +95,8 @@ data class ExploreState(
     val loading: Boolean = false,
     val error: Throwable? = null,
     val stale: Boolean = false,
+    /** Budget auto-load per pencarian habis — sisanya menunggu aksi "Muat lagi". */
+    val budgetExhausted: Boolean = false,
 ) {
     val initialLoading get() = loading && items.isEmpty()
     val endReached get() = nextPage == null
@@ -103,6 +108,8 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
 
     private var job: Job? = null
     private var generation = 0
+    private var budget = dev.animeruu.data.repo.PagingBudget()
+    private val visited = mutableSetOf<Int>()
 
     init { reload(debounce = false) }
 
@@ -118,41 +125,78 @@ class ExploreViewModel(private val c: AppContainer) : ViewModel() {
         reload(debounce = false)
     }
 
-    fun retry() = if (state.items.isEmpty()) reload(false) else loadMore()
+    fun retry() = if (state.items.isEmpty()) reload(false) else loadMore(manual = true)
 
     private fun reload(debounce: Boolean) {
         job?.cancel()
         val gen = ++generation
-        state = state.copy(items = emptyList(), nextPage = 0, error = null, loading = true, stale = false)
+        budget.reset()
+        visited.clear()
+        state = state.copy(items = emptyList(), nextPage = 0, error = null, loading = true, stale = false, budgetExhausted = false)
         job = viewModelScope.launch {
             if (debounce) delay(380)
-            fetch(gen, 0)
+            fetch(gen, 0, allowAuto = true)
         }
     }
 
-    fun loadMore() {
+    /**
+     * [manual] = pengguna menekan "Muat lagi"/"Coba lagi": beri budget baru dan izinkan
+     * halaman yang gagal diulang. Manual hanya memuat SATU batch; auto-chain dimatikan.
+     */
+    fun loadMore(manual: Boolean = false) {
         val s = state
         val p = s.nextPage ?: return
         if (s.loading || s.error != null && s.items.isEmpty()) return
+        // Manual tidak boleh memutar loop server; halaman yang sudah sukses tetap ditolak.
+        if (p in visited) {
+            state = s.copy(budgetExhausted = false, nextPage = null)
+            return
+        }
+        if (!manual && s.budgetExhausted) return
+        if (manual) {
+            budget.reset()
+            state = state.copy(budgetExhausted = false)
+        }
         val gen = generation
-        state = s.copy(loading = true, error = null)
-        job = viewModelScope.launch { fetch(gen, p) }
+        state = state.copy(loading = true, error = null)
+        job = viewModelScope.launch { fetch(gen, p, allowAuto = !manual) }
     }
 
-    private suspend fun fetch(gen: Int, page: Int) {
+    private suspend fun fetch(gen: Int, page: Int, allowAuto: Boolean) {
+        if (gen != generation) return
+        // Hanya halaman yang PERNAH SUKSES yang dianggap visited; kegagalan harus bisa diulang.
+        if (page in visited) {
+            state = state.copy(loading = false, nextPage = null, budgetExhausted = false)
+            return
+        }
         try {
             val r = c.anime.search(state.query, state.genre, page)
             if (gen != generation) return
+            // Catat sukses HANYA setelah respons benar-benar diterima.
+            visited.add(page)
+            budget.consume((r.page - page + 1).coerceAtLeast(1))
             val merged = (state.items + r.items).distinctBy { it.id }
+            val rawNext = if (r.hasNext) (r.nextPage ?: (page + 1)) else null
+            // next == halaman yang baru diambil / halaman yang sudah sukses = tidak ada kemajuan.
+            val next = dev.animeruu.data.repo.safeNextPage(rawNext, page, r.page, visited)
+            // Manual yang tidak menemukan hasil harus memunculkan tombol “Muat lagi” lagi.
+            val exhausted = next != null && (budget.exhausted || (!allowAuto && merged.isEmpty()))
             state = state.copy(
                 items = merged,
-                nextPage = if (r.hasNext) (r.nextPage ?: (page + 1)) else null,
+                nextPage = next,
                 loading = false,
-                stale = r.stale,
+                stale = r.stale || state.stale,
+                budgetExhausted = exhausted,
             )
+            // Filter q+genre bisa membuat satu halaman kosong; lanjutkan otomatis HANYA
+            // selama budget tersisa, halaman tujuan belum diambil, dan ini bukan batch manual.
+            if (merged.isEmpty() && dev.animeruu.data.repo.canAutoContinue(next, page, budget.left, allowAuto) && next !in visited) {
+                loadMore()
+            }
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
             if (gen != generation) return
+            // Jangan menandai visited; nextPage tetap halaman ini agar tombol coba lagi bekerja.
             state = state.copy(loading = false, error = t)
         }
     }
@@ -180,7 +224,7 @@ fun ExploreScreen(vm: ExploreViewModel, openAnime: (Anime, String?) -> Unit, foc
         Spacer(Modifier.height(14.dp))
         SearchField(s.query, vm::setQuery, fr, onDone = { focus.clearFocus() })
         Spacer(Modifier.height(12.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup()) {
             item { Pill("Semua", s.genre == null, { vm.setGenre(null) }) }
             items(GENRES, key = { it }) { g -> Pill(g, s.genre == g, { vm.setGenre(g) }) }
         }
@@ -190,7 +234,22 @@ fun ExploreScreen(vm: ExploreViewModel, openAnime: (Anime, String?) -> Unit, foc
                 s.items.isEmpty() && s.error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     ErrorState(s.error, onRetry = vm::retry, modifier = Modifier.padding(top = 40.dp))
                 }
-                s.items.isEmpty() && !s.loading -> StateMessage(
+                // Jangan tampilkan "Tidak ada hasil" selama masih ada halaman berikutnya:
+                // hasil q+genre bisa saja baru muncul di halaman 2+.
+                s.items.isEmpty() && !s.loading && s.nextPage != null && s.budgetExhausted -> StateMessage(
+                    Icons.Rounded.SearchOff,
+                    "Belum ditemukan",
+                    buildString {
+                        append("Sudah memeriksa beberapa halaman")
+                        if (s.query.isNotBlank()) append(" untuk “${s.query.trim()}”")
+                        if (s.genre != null) append(" di genre ${s.genre}")
+                        append(". Lanjutkan untuk memeriksa halaman berikutnya.")
+                    },
+                    Modifier.padding(top = 40.dp),
+                    actionText = "Muat lagi",
+                    onAction = { vm.loadMore(manual = true) },
+                )
+                s.items.isEmpty() && !s.loading && s.nextPage == null -> StateMessage(
                     Icons.Rounded.SearchOff,
                     "Tidak ada hasil",
                     buildString {
@@ -217,7 +276,7 @@ fun ExploreScreen(vm: ExploreViewModel, openAnime: (Anime, String?) -> Unit, foc
                             PosterCard(a, null, onClick = { focus.clearFocus(); openAnime(a, k) }, sharedKey = k, modifier = Modifier.animateItem(fadeInSpec = Motion.gentle(), placementSpec = Motion.snappy()))
                         }
                         item(span = { GridItemSpan(maxLineSpan) }, contentType = "footer") {
-                            Footer(s, vm::retry)
+                            Footer(s, vm::retry) { vm.loadMore(manual = true) }
                         }
                     }
                 }
@@ -227,7 +286,7 @@ fun ExploreScreen(vm: ExploreViewModel, openAnime: (Anime, String?) -> Unit, foc
 }
 
 @Composable
-private fun Footer(s: ExploreState, retry: () -> Unit) {
+private fun Footer(s: ExploreState, retry: () -> Unit, loadMore: () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
         when {
             s.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -236,6 +295,11 @@ private fun Footer(s: ExploreState, retry: () -> Unit) {
                 PrimaryButton("Muat lagi", retry)
             }
             s.loading -> CircularProgressIndicator(Modifier.size(26.dp), color = Palette.Accent, strokeWidth = 2.5.dp)
+            s.budgetExhausted -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Berhenti memeriksa otomatis", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton("Muat lagi", loadMore, icon = Icons.Rounded.Refresh)
+            }
             s.endReached && s.items.isNotEmpty() -> Text("— ${s.items.size} judul • sudah sampai ujung —", style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint)
         }
     }
@@ -246,7 +310,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, fr: FocusRequ
     var focused by remember { mutableStateOf(false) }
     val glow by animateFloatAsState(if (focused) 1f else 0f, Motion.snappy(), label = "glow")
     Row(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(50.dp)
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().heightIn(min = 50.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Palette.SurfaceHigh)
             .border(1.dp, Palette.Accent.copy(alpha = 0.12f + 0.5f * glow), RoundedCornerShape(16.dp))
@@ -269,10 +333,9 @@ private fun SearchField(value: String, onChange: (String) -> Unit, fr: FocusRequ
             )
         }
         AnimatedVisibility(value.isNotEmpty(), enter = scaleIn(Motion.press()) + fadeIn(), exit = scaleOut() + fadeOut()) {
-            Icon(
-                Icons.Rounded.Close, "Hapus", tint = Palette.TextDim,
-                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(14.dp)).springClick { onChange("") }.padding(4.dp),
-            )
+            Box(Modifier.size(48.dp).springClick(contentDescription = "Hapus pencarian") { onChange("") }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Close, null, tint = Palette.TextDim, modifier = Modifier.size(22.dp))
+            }
         }
     }
 }

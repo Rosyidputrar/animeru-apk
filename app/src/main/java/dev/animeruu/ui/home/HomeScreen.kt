@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Whatshot
@@ -51,11 +52,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -100,11 +107,14 @@ import dev.animeruu.ui.components.PosterSkeleton
 import dev.animeruu.ui.components.PrimaryButton
 import dev.animeruu.ui.components.SectionHeader
 import dev.animeruu.ui.components.StaleBanner
+import dev.animeruu.ui.components.rememberReducedMotion
+import dev.animeruu.ui.components.rememberTouchExplorationEnabled
 import dev.animeruu.ui.components.shimmer
 import dev.animeruu.ui.components.springClick
 import dev.animeruu.ui.theme.Motion
 import dev.animeruu.ui.theme.Palette
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
 data class HomeActions(
@@ -122,6 +132,33 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
     val cont by vm.continueWatching.collectAsStateWithLifecycle()
     val favs by vm.favorites.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    // Tinggi top bar aktual (termasuk status bar) → tombol pause Hero tidak memakai magic 68 dp.
+    var topBarPx by remember { mutableIntStateOf(0) }
+    // Hari ini dimiliki HomeScreen agar ticker + ON_RESUME bisa memicu reload saat re-entry.
+    var today by remember { mutableStateOf(Day.today()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            today = Day.today()
+        }
+    }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val now = Day.today()
+                today = now
+                // Re-entry setelah tengah malam: feed yang di-retain VM mungkin hari lama.
+                if (vm.feedDay != null && vm.feedDay != now) vm.load()
+            }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    // Hari berubah saat layar hidup, atau feed hari lama terdeteksi → reload sekali.
+    LaunchedEffect(today, vm.feedDay) {
+        if (vm.feedDay != null && vm.feedDay != today) vm.load()
+    }
 
     Box(Modifier.fillMaxSize().background(Palette.Bg)) {
         AnimatedContent(
@@ -133,7 +170,14 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 ready -> {
                     val r = feed as? Load.Ready ?: return@AnimatedContent
                     PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.load(pull = true) }) {
-                        HomeContent(r.value, r.stale, cont, favs.map { it.animeId }.toSet(), listState, actions, vm::toggleFavorite)
+                        HomeContent(
+                            r.value, r.stale, cont, favs.map { it.animeId }.toSet(), listState, actions, vm::toggleFavorite,
+                            topBarPx = topBarPx,
+                            today = today,
+                            feedDay = vm.feedDay,
+                            dayLoadFailed = vm.dayLoadFailed,
+                            onRetryDay = { vm.load() },
+                        )
                     }
                 }
                 feed is Load.Failed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -142,12 +186,12 @@ fun HomeScreen(vm: HomeViewModel, actions: HomeActions) {
                 else -> HomeSkeleton()
             }
         }
-        HomeTopBar(listState, actions.openSearch)
+        HomeTopBar(listState, actions.openSearch) { topBarPx = it }
     }
 }
 
 @Composable
-private fun HomeTopBar(listState: LazyListState, onSearch: () -> Unit) {
+private fun HomeTopBar(listState: LazyListState, onSearch: () -> Unit, onHeight: (Int) -> Unit) {
     val density = LocalDensity.current
     val solid by remember {
         derivedStateOf {
@@ -159,14 +203,15 @@ private fun HomeTopBar(listState: LazyListState, onSearch: () -> Unit) {
         Modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Palette.Bg.copy(alpha = 0.55f + 0.4f * solid), Palette.Bg.copy(alpha = 0.92f * solid))))
             .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .onGloballyPositioned { onHeight(it.size.height) },
     ) {
         Text(
             "animeruu",
             style = MaterialTheme.typography.headlineSmall.copy(brush = Palette.AccentBrush, fontWeight = FontWeight.Black, letterSpacing = (-1).sp),
             modifier = Modifier.align(Alignment.CenterStart),
         )
-        GlassIconButton(Icons.Rounded.Search, "Cari", onSearch, Modifier.align(Alignment.CenterEnd), size = 40.dp)
+        GlassIconButton(Icons.Rounded.Search, "Cari", onSearch, Modifier.align(Alignment.CenterEnd))
     }
 }
 
@@ -179,14 +224,34 @@ private fun HomeContent(
     listState: LazyListState,
     a: HomeActions,
     toggleFav: (Anime, Boolean) -> Unit,
+    topBarPx: Int,
+    today: Day,
+    feedDay: Day?,
+    dayLoadFailed: Boolean,
+    onRetryDay: () -> Unit,
 ) {
-    val today = remember { Day.today() }
+    val dayView = homeDayView(today, feedDay, dayLoadFailed)
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
         item(key = "hero", contentType = "hero") {
-            if (feed.spotlight.isNotEmpty()) Hero(feed.spotlight, favIds, a, toggleFav, listState)
+            // Hero/spotlight memakai data hari yang sama; jangan tampilkan versi kemarin.
+            if (dayView.railsVisible && feed.spotlight.isNotEmpty()) Hero(feed.spotlight, favIds, a, toggleFav, listState, topBarPx)
             else Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars).height(72.dp))
         }
         item(key = "stale") { StaleBanner(stale) }
+        if (!dayView.railsVisible) item(key = "day-status") {
+            RailSpacer()
+            if (dayView.errorVisible) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Gagal memuat jadwal hari ini.", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.weight(1f))
+                    PrimaryButton("Coba lagi", onRetryDay)
+                }
+            } else {
+                Text("Memuat jadwal hari ini…", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 20.dp))
+            }
+        }
         if (feed.promos.isNotEmpty()) item(key = "promo", contentType = "promo") { PromoStrip(feed.promos) }
         if (cont.isNotEmpty()) item(key = "cont", contentType = "cont") {
             RailSpacer()
@@ -194,7 +259,7 @@ private fun HomeContent(
             Spacer(Modifier.height(12.dp))
             ContinueRail(cont, a.resume)
         }
-        rail("today", "Tayang Hari Ini", "Rilis ${today.label}", feed.today, a, onMore = a.openSchedule)
+        if (dayView.railsVisible) rail("today", "Tayang Hari Ini", "Rilis ${today.label}", feed.today, a, onMore = a.openSchedule)
         if (feed.hot.isNotEmpty()) item(key = "hot", contentType = "ranked") {
             RailSpacer()
             SectionHeader("Lagi Panas", subtitle = "10 teratas minggu ini", onMore = a.openExplore)
@@ -209,7 +274,7 @@ private fun HomeContent(
             Spacer(Modifier.height(12.dp))
             WideRail(feed.trailer, a)
         }
-        rail("waiting", "Segera Tayang", "Masuk daftar tunggu", feed.waiting, a, badge = "SEGERA")
+        if (dayView.railsVisible) rail("waiting", "Segera Tayang", "Masuk daftar tunggu", feed.waiting, a, badge = "SEGERA")
         rail("fyp", "Untukmu", null, feed.fyp, a)
         rail("random", "Acak Untukmu", "Tarik ke bawah untuk mengacak ulang", feed.random, a)
     }
@@ -290,7 +355,7 @@ private fun WideRail(items: List<Anime>, a: HomeActions) {
                     if (anime.trailerUrl != null) {
                         GlassIconButton(
                             Icons.Rounded.PlayArrow, "Putar trailer", { runCatching { uri.openUri(anime.trailerUrl) } },
-                            Modifier.align(Alignment.Center), size = 48.dp,
+                            Modifier.align(Alignment.Center),
                         )
                     }
                 }
@@ -308,7 +373,7 @@ private fun ContinueRail(items: List<HistoryEntity>, onResume: (HistoryEntity) -
         items(items, key = { it.animeId }) { h ->
             Column(Modifier.width(232.dp).springClick { onResume(h) }) {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(CardShape).border(0.5.dp, Palette.Stroke, CardShape)) {
-                    AnimeArt(h.animeTitle, h.episodeThumb ?: h.coverUrl, ArtKind.COVER, Modifier.fillMaxSize())
+                    AnimeArt(h.animeTitle, h.episodeThumb ?: h.coverUrl ?: h.posterUrl, ArtKind.COVER, Modifier.fillMaxSize())
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f))))
                     Icon(
                         Icons.Rounded.PlayArrow, null, tint = Color.White,
@@ -360,7 +425,7 @@ private fun PromoStrip(promos: List<PromoBanner>) {
                 AsyncImage(
                     model = p.imageUrl, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.height(110.dp).aspectRatio(2.4f).clip(CardShape)
-                        .springClick { p.link?.let { runCatching { uri.openUri(it) } } },
+                        .springClick(contentDescription = "Buka promo") { p.link?.let { runCatching { uri.openUri(it) } } },
                 )
             }
         }
@@ -374,18 +439,35 @@ private fun Hero(
     a: HomeActions,
     toggleFav: (Anime, Boolean) -> Unit,
     listState: LazyListState,
+    topBarPx: Int,
 ) {
     val pager = rememberPagerState { items.size }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val heroHeight = if (density.fontScale >= 1.5f) 700.dp else 560.dp
+    // Top bar bisa tumbuh pada font 200%; posisi pause dihitung dari tinggi aktual + margin.
+    val pauseTop = if (topBarPx > 0) with(density) { topBarPx.toDp() } + 8.dp else 0.dp
     val dragged by pager.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(pager, dragged) {
-        if (dragged) return@LaunchedEffect
+    val touchExploration = rememberTouchExplorationEnabled()
+    val reducedMotion = rememberReducedMotion()
+    val autoAllowed = items.size > 1 && !touchExploration && !reducedMotion
+    var autoPlay by remember { mutableStateOf(true) }
+    var finishedRound by remember { mutableStateOf(false) }
+    LaunchedEffect(pager, dragged, autoPlay, finishedRound, autoAllowed) {
+        if (dragged || !autoPlay || finishedRound || !autoAllowed) return@LaunchedEffect
+        // Satu putaran penuh saja: berhenti sebelum kembali ke halaman pertama.
         while (true) {
             delay(6500)
-            pager.animateScrollToPage((pager.currentPage + 1) % items.size, animationSpec = Motion.gentle())
+            val next = pager.currentPage + 1
+            if (next >= items.size) {
+                finishedRound = true
+                break
+            }
+            pager.animateScrollToPage(next, animationSpec = Motion.gentle())
         }
     }
     Box(
-        Modifier.fillMaxWidth().height(560.dp)
+        Modifier.fillMaxWidth().height(heroHeight)
             .graphicsLayer {
                 // Parallax vertikal saat beranda digulir.
                 if (listState.firstVisibleItemIndex == 0) {
@@ -398,6 +480,32 @@ private fun Hero(
             HeroPage(items[page], page, pager, items[page].id in favIds, a, toggleFav)
         }
         PagerDots(pager, items.size, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp))
+        if (autoAllowed) {
+            val running = autoPlay && !finishedRound
+            GlassIconButton(
+                if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                if (running) "Jeda tayangan otomatis" else "Mulai tayangan otomatis",
+                onClick = {
+                    if (finishedRound) {
+                        // Mulai lintasan baru dari halaman pertama; jangan biarkan pager di tengah.
+                        scope.launch {
+                            pager.scrollToPage(0)
+                            finishedRound = false
+                            autoPlay = true
+                        }
+                    } else {
+                        autoPlay = !autoPlay
+                    }
+                },
+                // Di bawah top bar aktual (wordmark + tombol Cari); sebelum diukur, hormati status bar.
+                modifier = Modifier.align(Alignment.TopEnd)
+                    .then(
+                        if (topBarPx > 0) Modifier.padding(top = pauseTop)
+                        else Modifier.statusBarsPadding().padding(top = 68.dp)
+                    )
+                    .padding(end = 12.dp),
+            )
+        }
     }
 }
 
@@ -427,13 +535,13 @@ private fun HeroPage(anime: Anime, page: Int, pager: PagerState, fav: Boolean, a
                 Box(
                     Modifier.width(92.dp).aspectRatio(2f / 3f)
                         .clip(RoundedCornerShape(12.dp)).border(0.5.dp, Palette.StrokeStrong, RoundedCornerShape(12.dp))
-                        .springClick { a.openAnime(anime, sharedKey) }
+                        .springClick(contentDescription = "Buka ${anime.title}") { a.openAnime(anime, sharedKey) }
                 ) {
                     AnimeArt(anime.title, anime.posterUrl, ArtKind.POSTER, Modifier.fillMaxSize().sharedBounds(sharedKey))
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    MetaChip(if (anime.countdown != null || anime.nextAirAt != null) "TAYANG HARI INI" else "SOROTAN", icon = Icons.Rounded.Whatshot, tint = Palette.Accent)
+                    MetaChip(if (anime.countdown != null || anime.nextAirAt != null) "TAYANG HARI INI" else "SOROTAN", icon = Icons.Rounded.Whatshot, tint = Palette.Text)
                     Spacer(Modifier.height(8.dp))
                     Text(anime.title, style = MaterialTheme.typography.headlineSmall, color = Palette.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(4.dp))

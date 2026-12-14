@@ -12,6 +12,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -46,7 +48,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Share
@@ -84,9 +86,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -98,6 +103,7 @@ import dev.animeruu.domain.Anime
 import dev.animeruu.domain.AnimeDetail
 import dev.animeruu.domain.AnimeKind
 import dev.animeruu.domain.Episode
+import dev.animeruu.domain.Playback
 import dev.animeruu.download.DownloadItem
 import dev.animeruu.ui.components.AnimeArt
 import dev.animeruu.ui.components.ArtKind
@@ -243,7 +249,7 @@ private fun TopBar(anime: Anime, fav: Boolean, list: androidx.compose.foundation
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", back, size = 42.dp)
+            GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", back)
             Text(
                 anime.title, style = MaterialTheme.typography.titleMedium, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = t; translationY = (1f - t) * 16f },
@@ -251,12 +257,12 @@ private fun TopBar(anime: Anime, fav: Boolean, list: androidx.compose.foundation
             GlassIconButton(Icons.Rounded.Share, "Bagikan", {
                 val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Nonton ${anime.title} di Animeruu")
                 ctx.startActivity(Intent.createChooser(i, "Bagikan"))
-            }, size = 42.dp)
+            })
             Spacer(Modifier.width(8.dp))
             val s by animateFloatAsState(if (fav) 1f else 0f, Motion.press(), label = "fav")
             GlassIconButton(
                 if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Favorit", toggleFav,
-                tint = if (fav) Palette.Accent else Palette.Text, size = 42.dp,
+                tint = if (fav) Palette.Accent else Palette.Text,
                 modifier = Modifier.graphicsLayer { val k = 1f + 0.15f * (s * (1 - s)) * 4; scaleX = k; scaleY = k },
             )
         }
@@ -321,8 +327,15 @@ private fun Actions(
 ) {
     Column(Modifier.padding(horizontal = 20.dp).padding(top = 20.dp)) {
         val lead = d?.leadEpisode
+        val completed = history != null && Playback.isComplete(history.positionMs, history.durationMs)
+        val nextEp = vm.nextEpisode
         val (label, target) = when {
-            history != null -> (if (anime.kind == AnimeKind.MOVIE) "Lanjutkan Film" else "Lanjutkan Ep ${history.episodeLabel}") to history.episodeId
+            nextEp != null -> "Lanjutkan Ep ${nextEp.numberLabel}" to nextEp.id
+            history != null -> {
+                val replay = completed && !history.isMovie && anime.kind != AnimeKind.MOVIE
+                val movieLabel = if (completed) "Tonton ulang Film" else "Lanjutkan Film"
+                (if (anime.kind == AnimeKind.MOVIE) movieLabel else if (replay) "Tonton ulang Ep ${history.episodeLabel}" else "Lanjutkan Ep ${history.episodeLabel}") to history.episodeId
+            }
             anime.kind == AnimeKind.MOVIE -> "Putar Film" to lead?.id
             lead != null -> "Mulai Ep ${lead.numberLabel}" to lead.id
             else -> "Memuat…" to null
@@ -356,13 +369,17 @@ private fun Actions(
 
 @Composable
 private fun SquareAction(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, desc: String, progress: Float? = null, onClick: () -> Unit) {
+    val label = if (progress != null) "$desc ${"%.0f".format(progress)}%" else desc
     Box(
-        Modifier.size(48.dp).springClick(pressedScale = 0.88f, haptic = true, onClick = onClick)
+        Modifier.size(48.dp).springClick(
+            pressedScale = 0.88f, haptic = true,
+            contentDescription = label, onClick = onClick,
+        )
             .clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).border(0.5.dp, Palette.Stroke, RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        if (progress != null) CircularProgressIndicator(progress = { progress / 100f }, Modifier.size(34.dp), color = Palette.Accent, strokeWidth = 2.dp, trackColor = Palette.SurfaceHigher)
-        Icon(icon, desc, tint = tint, modifier = Modifier.size(22.dp))
+        if (progress != null) CircularProgressIndicator(progress = { progress / 100f }, Modifier.size(34.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp, trackColor = Palette.SurfaceHigher)
+        Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -378,8 +395,8 @@ private fun Info(anime: Anime, d: AnimeDetail?, vm: DetailViewModel, a: DetailAc
         }
         if (anime.genres.isNotEmpty()) {
             Spacer(Modifier.height(18.dp))
-            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(anime.genres) { g -> Pill(g, false, { a.openGenre(g) }) }
+            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup()) {
+                items(anime.genres) { g -> Pill(g, false, { a.openGenre(g) }, selectable = false) }
             }
         }
         // Sinopsis
@@ -449,8 +466,8 @@ private fun Stat(value: String, label: String, modifier: Modifier) {
             .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(value, style = MaterialTheme.typography.titleLarge, color = Palette.Text, maxLines = 1)
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint)
+        Text(value, style = MaterialTheme.typography.titleLarge, color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = Palette.TextFaint, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
@@ -471,7 +488,7 @@ private fun EpisodeHeader(s: EpisodeListState, vm: DetailViewModel, onJump: () -
             OrderToggle(s.order, enabled = s.query.isBlank(), onChange = vm::setOrder, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(10.dp))
             Row(
-                Modifier.height(40.dp).springClick(haptic = true, onClick = onJump).clip(RoundedCornerShape(12.dp))
+                Modifier.heightIn(min = 48.dp).springClick(haptic = true, onClick = onJump).clip(RoundedCornerShape(12.dp))
                     .background(Palette.SurfaceHigh).border(0.5.dp, Palette.Stroke, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -482,7 +499,7 @@ private fun EpisodeHeader(s: EpisodeListState, vm: DetailViewModel, onJump: () -
         }
         Spacer(Modifier.height(10.dp))
         Row(
-            Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp))
+            Modifier.padding(horizontal = 20.dp).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
                 .background(Palette.SurfaceHigh).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -499,7 +516,9 @@ private fun EpisodeHeader(s: EpisodeListState, vm: DetailViewModel, onJump: () -
                 )
             }
             AnimatedVisibility(s.query.isNotEmpty(), enter = scaleIn(Motion.press()) + fadeIn(), exit = scaleOut() + fadeOut()) {
-                Icon(Icons.Rounded.Close, "Hapus", tint = Palette.TextDim, modifier = Modifier.size(24.dp).springClick { vm.setQuery("") })
+                Box(Modifier.size(48.dp).springClick(contentDescription = "Hapus pencarian episode") { vm.setQuery("") }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Close, null, tint = Palette.TextDim, modifier = Modifier.size(22.dp))
+                }
             }
         }
     }
@@ -508,17 +527,32 @@ private fun EpisodeHeader(s: EpisodeListState, vm: DetailViewModel, onJump: () -
 @Composable
 private fun OrderToggle(order: EpisodeOrder, enabled: Boolean, onChange: (EpisodeOrder) -> Unit, modifier: Modifier) {
     BoxWithConstraints(
-        modifier.height(40.dp).clip(RoundedCornerShape(12.dp)).background(Palette.SurfaceHigh)
+        modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(Palette.SurfaceHigh)
             .border(0.5.dp, Palette.Stroke, RoundedCornerShape(12.dp)).padding(3.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
     ) {
         val half = maxWidth / 2
         val x by androidx.compose.animation.core.animateDpAsState(if (order == EpisodeOrder.NEWEST) 0.dp else half, Motion.snappy(), label = "ord")
-        Box(Modifier.offset(x = x).width(half).fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigher))
-        Row(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.offset(x = x).width(half).fillMaxHeight().clip(RoundedCornerShape(10.dp))
+                .background(Palette.SurfaceHigher)
+                .border(1.5.dp, Palette.Accent, RoundedCornerShape(10.dp))
+        )
+        Row(Modifier.fillMaxSize().selectableGroup()) {
             listOf(EpisodeOrder.NEWEST to "Terbaru", EpisodeOrder.OLDEST to "Dari awal").forEach { (o, l) ->
-                Box(Modifier.weight(1f).fillMaxHeight().springClick(haptic = true) { if (enabled) onChange(o) }, contentAlignment = Alignment.Center) {
-                    Text(l, style = MaterialTheme.typography.labelLarge, color = if (o == order) Palette.Text else Palette.TextDim)
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .springClick(
+                            haptic = true, enabled = enabled, selected = o == order, role = Role.Tab,
+                            focusRingColor = Palette.Text, focusShape = RoundedCornerShape(10.dp),
+                        ) { onChange(o) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        l, style = MaterialTheme.typography.labelLarge,
+                        color = if (o == order) Palette.Text else Palette.TextDim,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -527,13 +561,15 @@ private fun OrderToggle(order: EpisodeOrder, enabled: Boolean, onChange: (Episod
 
 @Composable
 private fun LoadMoreRow(text: String, loading: Boolean, onClick: () -> Unit) {
+    val label = if (loading) "Memuat episode…" else text
     Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
         Box(
-            Modifier.fillMaxWidth().height(44.dp).springClick(onClick = onClick).clip(RoundedCornerShape(12.dp))
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .springClick(contentDescription = label, onClick = onClick).clip(RoundedCornerShape(12.dp))
                 .border(0.5.dp, Palette.StrokeStrong, RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Palette.Accent, strokeWidth = 2.dp)
+            if (loading) CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp)
             else Text(text, style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
         }
     }
@@ -563,7 +599,7 @@ private fun EpisodeRow(
             )
             if (ep.isNew) Text(
                 "BARU", style = MaterialTheme.typography.labelSmall, color = Color.White,
-                modifier = Modifier.padding(6.dp).clip(RoundedCornerShape(5.dp)).background(Palette.AccentBrush).padding(horizontal = 5.dp, vertical = 2.dp),
+                modifier = Modifier.padding(6.dp).clip(RoundedCornerShape(5.dp)).background(Palette.AccentBrushDeep).padding(horizontal = 5.dp, vertical = 2.dp),
             )
             if (progress != null && progress.durationMs > 0) {
                 val f = (progress.positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f)
@@ -588,20 +624,34 @@ private fun EpisodeRow(
                     Text(it.compact(), style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
                 }
             }
-            if (progress != null && progress.durationMs > 0 && progress.positionMs > progress.durationMs * 0.9) {
+            if (progress != null && progress.durationMs > 0 && Playback.isComplete(progress.positionMs, progress.durationMs)) {
                 Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Success, modifier = Modifier.size(12.dp))
+                    Icon(Icons.Rounded.Refresh, null, tint = Palette.Success, modifier = Modifier.size(12.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text("Selesai ditonton", style = MaterialTheme.typography.bodySmall, color = Palette.Success)
+                    Text("Tonton ulang", style = MaterialTheme.typography.bodySmall, color = Palette.Success)
                 }
             }
         }
-        Box(Modifier.size(40.dp).springClick(pressedScale = 0.85f, haptic = true, onClick = onDownload), contentAlignment = Alignment.Center) {
+        val downloadDesc = when {
+            dl == null -> "Unduh episode ${ep.numberLabel}"
+            dl.completed -> "Terunduh"
+            dl.indexing -> "Menyiapkan unduhan"
+            dl.missing -> "Unduhan hilang — unduh ulang"
+            dl.failed -> "Gagal mengunduh — ketuk untuk ulang"
+            else -> "Mengunduh ${"%.0f".format(dl.percent)}%"
+        }
+        Box(
+            Modifier.size(48.dp).springClick(
+                pressedScale = 0.85f, haptic = true,
+                contentDescription = downloadDesc, onClick = onDownload,
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
             when {
-                dl == null -> Icon(Icons.Rounded.Download, "Unduh", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
-                dl.completed -> Icon(Icons.Rounded.DownloadDone, "Terunduh", tint = Palette.Success, modifier = Modifier.size(20.dp))
-                dl.failed -> Icon(Icons.Rounded.ErrorOutline, "Gagal", tint = Palette.Danger, modifier = Modifier.size(20.dp))
-                else -> CircularProgressIndicator(progress = { dl.percent / 100f }, Modifier.size(22.dp), color = Palette.Accent, strokeWidth = 2.dp, trackColor = Palette.SurfaceHigher)
+                dl == null -> Icon(Icons.Rounded.Download, null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                dl.completed -> Icon(Icons.Rounded.DownloadDone, null, tint = Palette.Success, modifier = Modifier.size(20.dp))
+                dl.failed || dl.missing -> Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.Danger, modifier = Modifier.size(20.dp))
+                else -> CircularProgressIndicator(progress = { dl.percent / 100f }, Modifier.size(22.dp).clearAndSetSemantics {}, color = Palette.Accent, strokeWidth = 2.dp, trackColor = Palette.SurfaceHigher)
             }
         }
     }
@@ -644,7 +694,7 @@ private fun JumpSheet(latest: Double?, onDismiss: () -> Unit, onJump: (Double) -
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).padding(horizontal = 14.dp),
+                    Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).padding(horizontal = 14.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (text.isEmpty()) Text("Nomor episode", color = Palette.TextFaint, style = MaterialTheme.typography.bodyLarge)
@@ -665,17 +715,29 @@ private fun JumpSheet(latest: Double?, onDismiss: () -> Unit, onJump: (Double) -
                 Spacer(Modifier.height(10.dp))
                 val step = if (latest > 400) 100 else 50
                 val ranges = (0 until ((latest.toInt() - 1) / step + 1)).map { i -> (i * step + 1) to minOf((i + 1) * step, latest.toInt()) }
-                LazyVerticalGrid(
-                    GridCells.Fixed(3), Modifier.height(if (ranges.size > 9) 280.dp else ((ranges.size + 2) / 3 * 52).dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                ) {
-                    items(ranges) { (s, e) ->
-                        Box(
-                            Modifier.height(44.dp).springClick(haptic = true) { onJump(s.toDouble()) }.clip(RoundedCornerShape(12.dp))
-                                .background(Palette.SurfaceHigh).border(0.5.dp, Palette.Stroke, RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) { Text("$s–$e", style = MaterialTheme.typography.labelLarge, color = Palette.Text) }
+                BoxWithConstraints {
+                    // Kolom adaptif: pada 320dp/200% paksa 2 kolom agar “950–1049” tidak ellipsis.
+                    val fontScale = LocalDensity.current.fontScale
+                    val columns = if (fontScale >= 1.5f) 2 else ((maxWidth + 8.dp) / 104.dp).toInt().coerceIn(2, 4)
+                    val rows = (ranges.size + columns - 1) / columns
+                    val gridHeight = (rows * 56).dp.coerceAtMost(320.dp)
+                    LazyVerticalGrid(
+                        GridCells.Fixed(columns), Modifier.height(gridHeight),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                    ) {
+                        items(ranges) { (s, e) ->
+                            Box(
+                                Modifier.heightIn(min = 48.dp).springClick(haptic = true) { onJump(s.toDouble()) }.clip(RoundedCornerShape(12.dp))
+                                    .background(Palette.SurfaceHigh).border(0.5.dp, Palette.Stroke, RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "$s–$e", style = MaterialTheme.typography.labelLarge, color = Palette.Text,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
                     }
                 }
             }

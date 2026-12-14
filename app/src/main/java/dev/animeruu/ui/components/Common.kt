@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,7 +90,7 @@ fun PosterCard(
                     modifier = Modifier
                         .padding(8.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Palette.AccentBrush)
+                        .background(Palette.AccentBrushDeep)
                         .padding(horizontal = 6.dp, vertical = 3.dp),
                 )
             }
@@ -128,7 +131,8 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, subtitle: String
         }
         if (onMore != null) {
             Row(
-                Modifier.springClick(onClick = onMore).padding(vertical = 4.dp),
+                Modifier.springClick(onClick = onMore, contentDescription = "Lihat semua $title")
+                    .heightIn(min = 48.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Semua", style = MaterialTheme.typography.labelLarge, color = Palette.TextDim)
@@ -145,12 +149,23 @@ fun Pill(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** false untuk chip aksi/navigasi (bukan pilihan) → diumumkan sebagai tombol, bukan radio. */
+    selectable: Boolean = true,
 ) {
     val bg = if (selected) Palette.Text else Palette.SurfaceHigh
     val fg = if (selected) Palette.Bg else Palette.TextDim
     Box(
         modifier
-            .springClick(haptic = true, onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .springClick(
+                haptic = true,
+                selected = if (selectable) selected else null,
+                role = if (selectable) Role.RadioButton else Role.Button,
+                focusShape = CircleShape,
+                // Pill terpilih ber-fill Text: ring Bg (18,3:1); tidak terpilih: Text di SurfaceHigh.
+                focusRingColor = if (selected) Palette.Bg else Palette.Text,
+                onClick = onClick,
+            )
             .clip(CircleShape)
             .background(bg)
             .border(0.5.dp, if (selected) Color.Transparent else Palette.Stroke, CircleShape)
@@ -165,7 +180,9 @@ fun MetaChip(text: String, modifier: Modifier = Modifier, icon: ImageVector? = n
     Row(
         modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(Color.White.copy(alpha = 0.07f))
+            // Scrim opak gelap: chip dipakai di atas artwork terang, glass 7% tidak menjamin 3:1.
+            .background(Palette.Bg.copy(alpha = 0.80f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -188,14 +205,20 @@ fun PrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    brush: Brush = Palette.AccentBrush,
+    brush: Brush = Palette.AccentBrushDeep,
     contentColor: Color = Color.White,
 ) {
     Row(
         modifier
-            .springClick(haptic = true, onClick = onClick)
+            .springClick(
+                haptic = true,
+                focusRingColor = Palette.Text,
+                focusShape = RoundedCornerShape(14.dp),
+                onClick = onClick,
+            )
             .clip(RoundedCornerShape(14.dp))
             .background(brush)
+            .heightIn(min = 48.dp)
             .padding(horizontal = 18.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -204,22 +227,34 @@ fun PrimaryButton(
             Icon(icon, null, tint = contentColor, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = contentColor, maxLines = 1)
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = contentColor,
+            // Font 200%: CTA boleh membungkus ke dua baris, bukan terpotong.
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 @Composable
-fun GlassIconButton(icon: ImageVector, contentDescription: String?, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = Palette.Text, size: Dp = 44.dp) {
+fun GlassIconButton(icon: ImageVector, contentDescription: String?, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = Palette.Text) {
+    // Lingkaran sentuh selalu 48dp; ukuran ikon diturunkan dari lingkaran itu.
     Box(
         modifier
-            .size(size)
-            .springClick(pressedScale = 0.88f, haptic = true, onClick = onClick)
+            .size(48.dp)
+            .springClick(
+                pressedScale = 0.88f, haptic = true, contentDescription = contentDescription,
+                focusShape = CircleShape, onClick = onClick,
+            )
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.38f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+            // Scrim pekat: ikon putih di atas poster terang tetap ≥3:1.
+            .background(Palette.Bg.copy(alpha = 0.80f))
+            .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(size * 0.48f))
+        Icon(icon, null, tint = tint, modifier = Modifier.size(48.dp * 0.48f))
     }
 }
 

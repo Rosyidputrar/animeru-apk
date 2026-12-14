@@ -36,6 +36,7 @@ import dev.animeruu.feature.IntroRange
 import dev.animeruu.feature.IntroRules
 import dev.animeruu.domain.Anime
 import dev.animeruu.domain.Episode
+import dev.animeruu.domain.Playback
 import dev.animeruu.domain.SourceChain
 import dev.animeruu.domain.StreamInfo
 import dev.animeruu.domain.StreamSource
@@ -114,6 +115,9 @@ class PlayerViewModel(
         private set
     var offline by mutableStateOf(false)
         private set
+    /** Metadata fallback saat detail anime tidak tersedia (cold start offline dari unduhan). */
+    private var offlineAnimeTitle: String? = null
+    private var offlinePosterUrl: String? = null
 
     // ---- Lewati intro (per seri) ----
     /** Rentang intro yang disimpan pengguna untuk seri ini (null = belum diatur). */
@@ -171,17 +175,65 @@ class PlayerViewModel(
     }
 
     // ---- MediaSession: notifikasi media, layar kunci, tombol earphone/Bluetooth ----
+    /**
+     * Apakah ada permukaan pemutar yang boleh mengendalikan audio: layar Player, PiP,
+     * atau audio latar. Saat Detail/Home berada di atas Player (dan bukan PiP/audio latar),
+     * MediaSession menolak play/seek agar tidak ada "audio hantu".
+     */
+    @Volatile private var screenVisible = true
+    /** false saat activity ON_STOP; mencegah play dari notifikasi di latar tanpa audio latar. */
+    @Volatile private var screenResumed = true
+    @Volatile private var pipActive = false
+    @Volatile private var backgroundAudioActive = false
+    private val sessionAllowed: Boolean
+        get() = dev.animeruu.playback.SessionPolicy.controlsAllowed(
+            screenVisible = screenVisible,
+            screenResumed = screenResumed,
+            pipActive = pipActive,
+            backgroundAudioActive = backgroundAudioActive,
+        )
+
     /** Membungkus player: tombol "next" di notifikasi/earphone = episode berikutnya. */
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
     private val sessionPlayer = object : ForwardingPlayer(player) {
         // "Sebelumnya" (= ulang dari awal) disembunyikan; tempatnya dipakai ⏪10 / ⏩10.
-        override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon()
-            .addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD)
-            .removeAll(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-            .build()
+        override fun getAvailableCommands(): Player.Commands {
+            val base = super.getAvailableCommands()
+            if (!sessionAllowed) {
+                // Sembunyikan transport saat tidak ada layar Player (bukan PiP/audio latar).
+                return base.buildUpon().removeAll(
+                    Player.COMMAND_PLAY_PAUSE, Player.COMMAND_PREPARE, Player.COMMAND_STOP,
+                    Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD,
+                    Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_DEFAULT_POSITION,
+                    Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    Player.COMMAND_SET_SPEED_AND_PITCH,
+                ).build()
+            }
+            return base.buildUpon()
+                .addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD)
+                .removeAll(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .build()
+        }
         override fun isCommandAvailable(command: Int) = availableCommands.contains(command)
         override fun hasNextMediaItem() = stream?.next != null
-        override fun seekToNext() { if (stream?.next != null) playNext() }
+        override fun seekToNext() { if (sessionAllowed && stream?.next != null) playNext() }
         override fun seekToNextMediaItem() = seekToNext()
+
+        // Tolak transport dari notifikasi/layar kunci saat tidak ada layar Player.
+        // pause() sengaja tetap diizinkan: menghentikan audio selalu aman (termasuk onTaskRemoved).
+        override fun play() { if (sessionAllowed) super.play() }
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (sessionAllowed || !playWhenReady) super.setPlayWhenReady(playWhenReady)
+        }
+        override fun seekTo(positionMs: Long) { if (sessionAllowed) super.seekTo(positionMs) }
+        override fun seekTo(mediaItemIndex: Int, positionMs: Long) { if (sessionAllowed) super.seekTo(mediaItemIndex, positionMs) }
+        override fun seekToDefaultPosition() { if (sessionAllowed) super.seekToDefaultPosition() }
+        override fun seekToDefaultPosition(mediaItemIndex: Int) { if (sessionAllowed) super.seekToDefaultPosition(mediaItemIndex) }
+        override fun seekBack() { if (sessionAllowed) super.seekBack() }
+        override fun seekForward() { if (sessionAllowed) super.seekForward() }
+        override fun seekToPrevious() { if (sessionAllowed) super.seekToPrevious() }
+        override fun seekToPreviousMediaItem() { if (sessionAllowed) super.seekToPreviousMediaItem() }
     }
 
     private val session: MediaSession = MediaSession.Builder(app, sessionPlayer)
@@ -212,9 +264,11 @@ class PlayerViewModel(
                 customCommand: androidx.media3.session.SessionCommand,
                 args: android.os.Bundle,
             ): com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.SessionResult> {
-                when (customCommand.customAction) {
-                    dev.animeruu.playback.PlaybackCommands.SEEK_BACK -> player.seekBack()
-                    dev.animeruu.playback.PlaybackCommands.SEEK_FORWARD -> player.seekForward()
+                if (sessionAllowed) {
+                    when (customCommand.customAction) {
+                        dev.animeruu.playback.PlaybackCommands.SEEK_BACK -> player.seekBack()
+                        dev.animeruu.playback.PlaybackCommands.SEEK_FORWARD -> player.seekForward()
+                    }
                 }
                 return com.google.common.util.concurrent.Futures.immediateFuture(
                     androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS)
@@ -225,9 +279,6 @@ class PlayerViewModel(
 
     /** Menyambung ke PlaybackService → service hidup & notifikasi media tampil selama layar player ada. */
     private val controllerFuture = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
-
-    /** true selama suara diputar di latar (track video dimatikan untuk hemat baterai). */
-    private var backgroundAudioActive = false
 
     init {
         player.addListener(listener)
@@ -281,6 +332,8 @@ class PlayerViewModel(
         autoplay = autoplayPref
         episodeId = epId
         failed.clear()
+        offlineAnimeTitle = null
+        offlinePosterUrl = null
         watchdog?.cancel()
         player.stop()
         player.clearMediaItems()
@@ -291,7 +344,7 @@ class PlayerViewModel(
         viewModelScope.launch {
             if (anime == null) runCatching { anime = c.anime.detail(animeId).anime }
             val resumeAt = c.library.progress(epId)?.let { p ->
-                if (p.positionMs > 10_000 && (p.durationMs <= 0 || p.positionMs < p.durationMs * 0.95)) p.positionMs else 0L
+                Playback.resumeFrom(p.positionMs, p.durationMs)
             } ?: 0L
             val downloaded = c.downloads.find(epId)?.takeIf { c.downloads.isComplete(epId) }
             try {
@@ -318,6 +371,8 @@ class PlayerViewModel(
                 if (downloaded != null) {
                     // Offline tapi episode terunduh → tetap bisa ditonton.
                     offline = true
+                    offlineAnimeTitle = downloaded.animeTitle
+                    offlinePosterUrl = downloaded.posterUrl
                     val ep = Episode(epId, animeId, downloaded.episodeLabel.toDoubleOrNull(), downloaded.episodeLabel, downloaded.episodeTitle, null, null, null, false)
                     stream = StreamInfo(ep, null, emptyList())
                     val local = StreamSource("local", "Unduhan", downloaded.quality, null, downloaded.url, downloaded.sizeMb, true)
@@ -350,6 +405,8 @@ class PlayerViewModel(
         phase = PlayerPhase.Playing
         pendingSeek = positionMs
         val ep = stream?.episode
+        val animeTitle = anime?.title ?: offlineAnimeTitle
+        val artwork = (anime?.title?.let { c.posters.peek(it)?.posterUrl } ?: anime?.posterUrl ?: offlinePosterUrl)?.let(Uri::parse)
         val item = MediaItem.Builder()
             .setUri(src.url)
             .setCustomCacheKey(src.url)
@@ -358,10 +415,10 @@ class PlayerViewModel(
                 MediaMetadata.Builder()
                     .setTitle(ep?.title)
                     .setDisplayTitle(ep?.title)
-                    .setArtist(anime?.title)
-                    .setSubtitle(anime?.title)
+                    .setArtist(animeTitle)
+                    .setSubtitle(animeTitle)
                     // Poster Kitsu lebih andal daripada CDN sumber untuk notifikasi & layar kunci.
-                    .setArtworkUri((anime?.title?.let { c.posters.peek(it)?.posterUrl } ?: anime?.posterUrl)?.let(Uri::parse))
+                    .setArtworkUri(artwork)
                     .build()
             )
             .build()
@@ -578,12 +635,46 @@ class PlayerViewModel(
     }
 
     fun saveProgress(finished: Boolean = false) {
-        val a = anime ?: return
         val ep = stream?.episode ?: return
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
         val pos = if (finished) dur else player.currentPosition
-        if (pos < 3_000 && !finished) return
-        c.appScope.launch { c.library.record(a, ep, pos, dur) }
+        if (pos < Playback.RESUME_MIN_MS && !finished) return
+        val a = anime
+        c.appScope.launch {
+            runCatching {
+                // Offline cold start: detail anime belum ter-cache (anime == null), tetapi
+                // progres tetap harus tersimpan dari animeId + episode + metadata unduhan.
+                if (a != null) c.library.record(a, ep, pos, dur)
+                else c.library.recordProgress(animeId, ep, pos, dur)
+            }
+        }
+    }
+
+    /**
+     * Layar pemutar kembali terkomposisi (termasuk saat kembali dari Detail) → izinkan
+     * kembali kontrol MediaSession.
+     */
+    fun onScreenEntered() {
+        screenVisible = true
+        screenResumed = true
+    }
+
+    /** PiP dianggap "layar" untuk kontrol media; audio latar juga. */
+    fun onPipChanged(active: Boolean) {
+        pipActive = active
+    }
+
+    /**
+     * Layar pemutar keluar komposisi (mis. Detail/notifikasi didorong di atasnya).
+     * Jeda supaya tidak ada audio hantu; audio latar & PiP tetap diizinkan.
+     */
+    fun onScreenLeft(keepAudio: Boolean = false) {
+        saveProgress()
+        screenVisible = false
+        if (!keepAudio && !backgroundAudioActive) {
+            // Pause tanpa syarat isPlaying: idempoten dan juga menutup STATE_BUFFERING.
+            player.pause()
+        }
     }
 
     /**
@@ -592,6 +683,8 @@ class PlayerViewModel(
      */
     fun onBackground(keepAudio: Boolean) {
         saveProgress()
+        // Activity berhenti: tanpa PiP/audio latar, MediaSession tidak boleh play/seek.
+        screenResumed = false
         if (keepAudio && player.isPlaying) {
             backgroundAudioActive = true
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -603,6 +696,7 @@ class PlayerViewModel(
 
     /** Kembali ke depan: nyalakan lagi track video bila tadi diputar sebagai audio. */
     fun onForeground() {
+        screenResumed = true
         if (!backgroundAudioActive) return
         backgroundAudioActive = false
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()

@@ -23,6 +23,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -150,8 +152,26 @@ fun AnimeruuApp() {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as Application
 
-    val openAnime: (Anime, String?) -> Unit = { a, k -> nav.navigate(DetailRoute(a.id, k)) }
-    val play: (String, String) -> Unit = { animeId, epId -> nav.navigate(PlayerRoute(animeId, epId)) { launchSingleTop = true } }
+    // Double-tap poster/Play tidak boleh menumpuk Detail/Player. Timer terpisah per aksi:
+    // membuka Detail lalu cepat menekan Play tidak boleh diabaikan.
+    val lastOpenNav = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    val lastPlayNav = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    fun runOnce(last: androidx.compose.runtime.MutableLongState, block: () -> Unit) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - last.longValue < 350L) return
+        last.longValue = now
+        block()
+    }
+
+    val openAnime: (Anime, String?) -> Unit = { a, k ->
+        runOnce(lastOpenNav) { nav.navigate(DetailRoute(a.id, k)) }
+    }
+    val play: (String, String) -> Unit = { animeId, epId ->
+        // Navigation 2.8 me-reuse destination Player yang sudah top (singleTop) dan guard
+        // debounce menutup tap ganda. JANGAN popUpTo<PlayerRoute> di sini: Detail tempat
+        // "Putar" ditekan harus tetap di bawah Player agar Back kembali ke Detail.
+        runOnce(lastPlayNav) { nav.navigate(PlayerRoute(animeId, epId)) { launchSingleTop = true } }
+    }
 
     // Izin notifikasi (Android 13+) diminta saat relevan — sekali, di awal sesi.
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -171,6 +191,18 @@ fun AnimeruuApp() {
     androidx.compose.runtime.LaunchedEffect(openReq) {
         val id = openReq ?: return@LaunchedEffect
         ctx.container.openAnimeRequest.value = null
+        // Player di top: pop dulu (bukan tumpuk Detail di atasnya), supaya Play dari Detail
+        // menghasilkan Detail → Player dan Back kembali ke Detail. pause+save terjadi di onDispose.
+        if (nav.currentBackStackEntry?.destination?.hasRoute<PlayerRoute>() == true) {
+            dev.animeruu.playback.PlaybackSessions.current?.player?.pause()
+            nav.popBackStack()
+        }
+        // Notifikasi anime B saat Detail anime A terbuka: ganti Detail lama, jangan no-op.
+        val cur = nav.currentBackStackEntry
+        if (cur?.destination?.hasRoute<DetailRoute>() == true) {
+            val curId = runCatching { cur.toRoute<DetailRoute>().id }.getOrNull()
+            if (curId != id) nav.popBackStack()
+        }
         nav.navigate(DetailRoute(id)) { launchSingleTop = true }
     }
 
@@ -259,6 +291,7 @@ private fun NavHostController.navigateTab(route: Any) {
 @Composable
 private fun BottomBar(entry: NavBackStackEntry?, onSelect: (Tab) -> Unit) {
     val selected = TABS.indexOfFirst { t -> entry?.let(t.matches) == true }.coerceAtLeast(0)
+    val compact = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
     Box(
         Modifier.fillMaxWidth()
             .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.Transparent, Palette.Bg.copy(alpha = 0.9f))))
@@ -266,7 +299,9 @@ private fun BottomBar(entry: NavBackStackEntry?, onSelect: (Tab) -> Unit) {
             .padding(horizontal = 20.dp, vertical = 10.dp)
     ) {
         BoxWithConstraints(
-            Modifier.fillMaxWidth().height(64.dp)
+            // Tinggi TERBATAS: min 64 untuk sentuh, max 80 agar font 200% tidak membuat
+            // bar mengisi layar (fillMaxSize/fillMaxHeight di anak tidak boleh ikut mengukur).
+            Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 80.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(Palette.SurfaceHigh.copy(alpha = 0.96f))
                 .border(0.5.dp, Palette.StrokeStrong, RoundedCornerShape(24.dp))
@@ -274,18 +309,36 @@ private fun BottomBar(entry: NavBackStackEntry?, onSelect: (Tab) -> Unit) {
         ) {
             val w = maxWidth / TABS.size
             val x by animateDpAsState(w * selected, Motion.snappy(), label = "tabx")
-            Box(Modifier.offset(x = x).width(w).fillMaxHeight().clip(RoundedCornerShape(19.dp)).background(Palette.AccentBrush).graphicsLayer { alpha = 0.95f })
-            Row(Modifier.fillMaxSize()) {
+            // Indikator mengikuti ukuran induk yang sudah dibatasi, tidak menentukannya.
+            Box(Modifier.matchParentSize()) {
+                Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(x.roundToPx(), 0) }.width(w).fillMaxHeight()
+                        .clip(RoundedCornerShape(19.dp)).background(Palette.AccentBrushDeep)
+                        .border(1.5.dp, Palette.Accent, RoundedCornerShape(19.dp))
+                        .graphicsLayer { alpha = 0.95f }
+                )
+            }
+            Row(Modifier.fillMaxWidth().selectableGroup()) {
                 TABS.forEachIndexed { i, t ->
                     val active = i == selected
                     val s by animateFloatAsState(if (active) 1f else 0.92f, Motion.press(), label = "s")
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().springClick(pressedScale = 0.9f, haptic = true) { onSelect(t) },
+                        Modifier.weight(1f)
+                            .springClick(
+                                pressedScale = 0.9f, haptic = true, selected = active,
+                                role = androidx.compose.ui.semantics.Role.Tab,
+                                contentDescription = if (compact) t.label else null,
+                                focusRingColor = Palette.Text, focusShape = RoundedCornerShape(19.dp),
+                            ) { onSelect(t) }
+                            // Clickable/semantics mencakup seluruh tinggi tab (≥48 dp), padding di dalam.
+                            .heightIn(min = 54.dp)
+                            .padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                     ) {
-                        Icon(t.icon, t.label, tint = if (active) Palette.Text else Palette.TextDim, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = s; scaleY = s })
-                        Text(t.label, style = MaterialTheme.typography.labelSmall, color = if (active) Palette.Text else Palette.TextDim)
+                        Icon(t.icon, null, tint = if (active) Palette.Text else Palette.TextDim, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = s; scaleY = s })
+                        if (!compact) {
+                            Text(t.label, style = MaterialTheme.typography.labelSmall, color = if (active) Palette.Text else Palette.TextDim, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }

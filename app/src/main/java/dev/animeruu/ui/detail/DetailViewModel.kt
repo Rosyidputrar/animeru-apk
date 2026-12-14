@@ -15,6 +15,7 @@ import dev.animeruu.domain.AnimeDetail
 import dev.animeruu.domain.Episode
 import dev.animeruu.domain.EpisodeLocator
 import dev.animeruu.domain.Page
+import dev.animeruu.domain.Playback
 import dev.animeruu.domain.PosterArt
 import dev.animeruu.download.DownloadItem
 import kotlinx.coroutines.Job
@@ -22,6 +23,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -56,6 +58,9 @@ class DetailViewModel(private val c: AppContainer, val animeId: String) : ViewMo
         private set
     var episodes by mutableStateOf(EpisodeListState())
         private set
+    /** Episode N+1 untuk CTA; dihitung saat history/episode berubah, bukan tiap recompose. */
+    var nextEpisode by mutableStateOf<Episode?>(null)
+        private set
 
     val isFavorite: StateFlow<Boolean> = c.library.isFavorite(animeId).stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val history: StateFlow<HistoryEntity?> = c.library.historyFor(animeId).stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -78,6 +83,7 @@ class DetailViewModel(private val c: AppContainer, val animeId: String) : ViewMo
 
     init {
         load()
+        viewModelScope.launch { history.collect { refreshNextEpisode() } }
     }
 
     fun load() {
@@ -118,6 +124,8 @@ class DetailViewModel(private val c: AppContainer, val animeId: String) : ViewMo
             canLoadBefore = if (newestFirst) lo > 0 else hiHasNext,
             initialLoading = false,
         ).extra()
+        // Episode baru mengubah kandidat N+1 (dulu dihitung O(n) di komposisi).
+        refreshNextEpisode()
     }
 
     private fun resetEpisodes() {
@@ -223,6 +231,14 @@ class DetailViewModel(private val c: AppContainer, val animeId: String) : ViewMo
 
     fun retryEpisodes() = if (episodes.items.isEmpty()) resetEpisodes() else loadAfter()
 
+    /** Episode berikutnya untuk CTA "Lanjutkan" setelah episode terakhir selesai 95%. */
+    private fun refreshNextEpisode() {
+        val h = history.value
+        nextEpisode = if (h != null && !h.isMovie && Playback.isComplete(h.positionMs, h.durationMs)) {
+            h.episodeLabel.toDoubleOrNull()?.let { c.anime.nextEpisodeAfter(animeId, it) }
+        } else null
+    }
+
     fun toggleFavorite() {
         val a = header ?: return
         viewModelScope.launch {
@@ -238,7 +254,17 @@ class DetailViewModel(private val c: AppContainer, val animeId: String) : ViewMo
             try {
                 val existing = c.downloads.find(ep.id)
                 if (existing != null) {
-                    _events.send("Sudah ada di Unduhan")
+                    if (!c.downloads.isInIndex(ep.id)) {
+                        if (dev.animeruu.download.downloadPendingIndex(false, existing.createdAt, System.currentTimeMillis())) {
+                            _events.send("Menyiapkan unduhan…")
+                        } else {
+                            // Metadata yatim (index Media3 hilang): tambah ulang request.
+                            c.downloads.retry(existing)
+                            _events.send("Memulihkan unduhan yang hilang…")
+                        }
+                    } else {
+                        _events.send("Sudah ada di Unduhan")
+                    }
                     return@launch
                 }
                 val s = c.settings.settings.first()

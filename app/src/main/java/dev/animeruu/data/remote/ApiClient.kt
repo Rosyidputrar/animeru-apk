@@ -1,10 +1,12 @@
 package dev.animeruu.data.remote
 
 import dev.animeruu.core.AppError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import okhttp3.CacheControl
@@ -49,6 +51,8 @@ class ApiClient(
     private val http: OkHttpClient,
     val baseUrl: HttpUrl = BASE_URL.toHttpUrl(),
     private val maxAttempts: Int = 3,
+    /** Batas total satu operasi (semua attempt + backoff), bukan per attempt. */
+    private val totalDeadlineMs: Long = 35_000,
 ) {
     val json = Json {
         ignoreUnknownKeys = true
@@ -118,37 +122,48 @@ class ApiClient(
             query.forEach { (k, v) -> if (v != null) addQueryParameter(k, v) }
         }.build()
         var lastError: Throwable = AppError.Offline()
-        for (attempt in 0 until maxAttempts) {
-            try {
-                val resp = http.newCall(Request.Builder().url(url).build()).await()
-                resp.use { r ->
-                    val body = r.body?.string().orEmpty()
-                    when {
-                        r.isSuccessful -> {
-                            val data = decode(body)
-                            if (data != null) return@withContext ApiResponse(data, stale = false)
-                            lastError = AppError.Parse(IllegalStateException("bad json"))
+
+        // Satu deadline untuk seluruh retry + backoff. Sebelumnya 3 × callTimeout(30 dtk)
+        // + backoff ≈ 91 dtk; sekarang setelah 35 dtk langsung jatuh ke cache stale.
+        val network: ApiResponse<T>? = withTimeoutOrNull<ApiResponse<T>?>(totalDeadlineMs) {
+            for (attempt in 0 until maxAttempts) {
+                try {
+                    val resp = http.newCall(Request.Builder().url(url).build()).await()
+                    resp.use { r ->
+                        val body = r.body?.string().orEmpty()
+                        when {
+                            r.isSuccessful -> {
+                                val data = decode(body)
+                                if (data != null) return@withTimeoutOrNull ApiResponse(data, stale = false)
+                                lastError = AppError.Parse(IllegalStateException("bad json"))
+                            }
+                            r.code == 404 -> throw AppError.NotFound(errorMessage(body) ?: "Tidak ditemukan")
+                            r.code == 400 -> throw AppError.Server(400, errorMessage(body) ?: "Permintaan tidak valid")
+                            else -> lastError = AppError.Server(r.code, errorMessage(body) ?: "HTTP ${r.code}")
                         }
-                        r.code == 404 -> throw AppError.NotFound(errorMessage(body) ?: "Tidak ditemukan")
-                        r.code == 400 -> throw AppError.Server(400, errorMessage(body) ?: "Permintaan tidak valid")
-                        else -> lastError = AppError.Server(r.code, errorMessage(body) ?: "HTTP ${r.code}")
                     }
+                } catch (e: CancellationException) {
+                    // Timeout deadline / pembatalan pemanggil tidak boleh ditelan.
+                    throw e
+                } catch (e: AppError.NotFound) {
+                    throw e
+                } catch (e: AppError.Server) {
+                    if (e.code == 400) throw e
+                    lastError = e
+                } catch (e: IOException) {
+                    lastError = AppError.Offline(e)
                 }
-            } catch (e: AppError.NotFound) {
-                throw e
-            } catch (e: AppError.Server) {
-                if (e.code == 400) throw e
-                lastError = e
-            } catch (e: IOException) {
-                lastError = AppError.Offline(e)
+                if (attempt < maxAttempts - 1) {
+                    val base = 500L shl attempt // 500, 1000, 2000…
+                    delay(base + Random.nextLong(0, 250))
+                }
             }
-            if (attempt < maxAttempts - 1) {
-                val base = 500L shl attempt // 500, 1000, 2000…
-                delay(base + Random.nextLong(0, 250))
-            }
+            null
         }
-        // Semua percobaan gagal → coba cache disk walau sudah kedaluwarsa.
-        val cached = runCatching {
+        if (network != null) return@withContext network
+
+        // Deadline tercapai / semua percobaan gagal → coba cache disk walau kedaluwarsa.
+        val cached = try {
             http.newCall(
                 Request.Builder().url(url)
                     .cacheControl(CacheControl.Builder().onlyIfCached().maxStale(30, TimeUnit.DAYS).build())
@@ -157,7 +172,11 @@ class ApiClient(
                 if (r.code == 504 || !r.isSuccessful) null
                 else decode(r.body?.string().orEmpty())
             }
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            null
+        }
         if (cached != null) return@withContext ApiResponse(cached, stale = true)
         throw lastError
     }
