@@ -194,7 +194,11 @@ fun UpdateSettingsCard(m: UpdateManager, autoCheck: Boolean, onAutoCheck: (Boole
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Animeruu ${m.currentVersion}", style = MaterialTheme.typography.titleSmall, color = Palette.Text)
-                Text("Build ${m.currentCode} · github.com/${m.repo}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                val ci = dev.animeruu.update.UpdatePolicy.isCiBuild(m.currentVersion)
+                Text(
+                    (if (ci) "Build CI · " else "") + "Build ${m.currentCode} · github.com/${m.repo}",
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                )
             }
         }
         Spacer(Modifier.height(10.dp))

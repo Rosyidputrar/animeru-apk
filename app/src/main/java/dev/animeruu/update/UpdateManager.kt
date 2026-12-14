@@ -107,6 +107,12 @@ class UpdateManager(
 
     private fun apkFile(r: ReleaseInfo) = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "animeruu-${r.version}.apk")
 
+    /** versionCode di dalam berkas APK (null bila belum ada/tidak terbaca). */
+    private fun archiveCode(file: File): Long? = runCatching {
+        val info = context.packageManager.getPackageArchiveInfo(file.path, 0) ?: return null
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+    }.getOrNull()
+
     // ---------- Siklus hidup ----------
     /** Dipanggil saat aplikasi mulai: deteksi "baru diperbarui", pulihkan unduhan, bersihkan sisa. */
     fun restore() {
@@ -117,15 +123,29 @@ class UpdateManager(
             _justUpdated.value = saved?.takeIf { it.version == pending }
             prefs.edit { remove("installing_version") }
         }
-        // Rilis tersimpan yang tidak lebih baru dari versi terpasang → bersihkan semuanya.
-        if (saved != null && cur != null && Version.parse(saved.version)?.let { it <= cur } == true) {
-            clearDownload(deleteFile = true)
-            savedRelease = null
-            _state.value = UpdateState.UpToDate(lastCheck)
-            return
-        }
         if (saved == null) return
         val file = apkFile(saved)
+        val code = if (file.exists()) archiveCode(file) else null
+        val isCi = UpdatePolicy.isCiBuild(currentVersion)
+        // Build CI tanpa file/versi code tidak boleh memulihkan rilis stable yang semver-nya lebih
+        // tinggi tetapi code-nya belum terbukti lebih baru.
+        val decision = if (isCi && code == null) {
+            UpdateDecision.UP_TO_DATE
+        } else {
+            UpdatePolicy.decide(currentVersion, currentCode, saved.version, code, manual = true)
+        }
+        if (decision != UpdateDecision.OFFER) {
+            clearDownload(deleteFile = false)
+            file.delete()
+            savedRelease = null
+            val note = when {
+                isCi && code == null -> UpdatePolicy.CI_NOTE
+                code != null -> UpdatePolicy.notNewerNote(currentCode, saved.version, code)
+                else -> null
+            }
+            _state.value = UpdateState.UpToDate(lastCheck, note)
+            return
+        }
         when {
             downloadId >= 0 -> resumeTracking(saved)
             file.exists() -> scope.launch { verifyAndReady(saved) }
@@ -149,11 +169,23 @@ class UpdateManager(
             _state.value = try {
                 val r = fetchLatest()
                 lastCheck = System.currentTimeMillis()
-                val cur = Version.parse(currentVersion)
-                val remote = r?.let { Version.parse(it.version) }
+                val decision = UpdatePolicy.decide(
+                    currentVersion = currentVersion,
+                    currentCode = currentCode,
+                    remoteVersion = r?.version,
+                    remoteCode = null,
+                    manual = manual,
+                )
                 when {
                     r == null -> UpdateState.UpToDate(lastCheck, "Belum ada rilis yang berisi APK")
-                    cur != null && remote != null && remote <= cur -> UpdateState.UpToDate(lastCheck)
+                    decision == UpdateDecision.UP_TO_DATE -> UpdateState.UpToDate(
+                        lastCheck,
+                        if (UpdatePolicy.isCiBuild(currentVersion) && !manual) UpdatePolicy.CI_NOTE else null,
+                    )
+                    decision == UpdateDecision.NOT_NEWER -> UpdateState.UpToDate(
+                        lastCheck,
+                        UpdatePolicy.notNewerNote(currentCode, r.version, null),
+                    )
                     else -> {
                         val old = savedRelease
                         if (old != null && old.version != r.version) clearDownload(deleteFile = true)
@@ -294,45 +326,64 @@ class UpdateManager(
     }
 
     // ---------- Verifikasi ----------
+    private sealed interface VerifyResult {
+        data object Ok : VerifyResult
+        data class Error(val message: String) : VerifyResult
+        data class NotNewer(val code: Long) : VerifyResult
+    }
+
     private suspend fun verifyAndReady(r: ReleaseInfo) {
         _state.value = UpdateState.Verifying(r)
         val file = apkFile(r)
-        val err = withContext(Dispatchers.IO) { verify(file, r) }
-        _state.value = if (err == null) UpdateState.Ready(r) else {
-            file.delete()
-            UpdateState.Failed(err, r, retryDownload = true)
+        when (val result = withContext(Dispatchers.IO) { verify(file, r) }) {
+            VerifyResult.Ok -> _state.value = UpdateState.Ready(r)
+            is VerifyResult.NotNewer -> {
+                // Rilis jelas tidak lebih baru: jangan Failed/retry, bersihkan dan tampilkan status jujur.
+                lastCheck = System.currentTimeMillis()
+                clearDownload(deleteFile = false)
+                file.delete()
+                savedRelease = null
+                _state.value = UpdateState.UpToDate(
+                    lastCheck,
+                    UpdatePolicy.notNewerNote(currentCode, r.version, result.code),
+                )
+            }
+            is VerifyResult.Error -> {
+                file.delete()
+                _state.value = UpdateState.Failed(result.message, r, retryDownload = true)
+            }
         }
     }
 
-    private fun verify(file: File, r: ReleaseInfo): String? {
-        if (!file.exists() || file.length() == 0L) return "Berkas unduhan hilang. Unduh ulang."
-        if (r.sizeBytes > 0 && file.length() != r.sizeBytes) return "Unduhan tidak lengkap (${file.length()} dari ${r.sizeBytes} byte). Unduh ulang."
+    private fun verify(file: File, r: ReleaseInfo): VerifyResult {
+        if (!file.exists() || file.length() == 0L) return VerifyResult.Error("Berkas unduhan hilang. Unduh ulang.")
+        if (r.sizeBytes > 0 && file.length() != r.sizeBytes) return VerifyResult.Error("Unduhan tidak lengkap (${file.length()} dari ${r.sizeBytes} byte). Unduh ulang.")
         if (r.sha256 != null) {
             val md = MessageDigest.getInstance("SHA-256")
             file.inputStream().use { input -> val buf = ByteArray(64 * 1024); while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) } }
             val hex = md.digest().joinToString("") { "%02x".format(it) }
-            if (hex != r.sha256) return "Berkas rusak (checksum tidak cocok). Unduh ulang."
+            if (hex != r.sha256) return VerifyResult.Error("Berkas rusak (checksum tidak cocok). Unduh ulang.")
         }
         val pm = context.packageManager
         // Minta keduanya: di Android 9–12 signingInfo untuk berkas APK sering kosong,
         // sedangkan `signatures` (lama) tetap terisi.
         @Suppress("DEPRECATION")
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES else PackageManager.GET_SIGNATURES
-        val archive = pm.getPackageArchiveInfo(file.path, flags) ?: return "Berkas bukan APK yang valid. Unduh ulang."
+        val archive = pm.getPackageArchiveInfo(file.path, flags) ?: return VerifyResult.Error("Berkas bukan APK yang valid. Unduh ulang.")
         if (archive.packageName != context.packageName) {
-            return "APK ini untuk paket ${archive.packageName}, bukan ${context.packageName}. " +
-                if (context.packageName.endsWith(".debug")) "Build debug tidak bisa diperbarui dari rilis." else ""
+            return VerifyResult.Error("APK ini untuk paket ${archive.packageName}, bukan ${context.packageName}. " +
+                if (context.packageName.endsWith(".debug")) "Build debug tidak bisa diperbarui dari rilis." else "")
         }
         val code = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else @Suppress("DEPRECATION") archive.versionCode.toLong()
-        if (code <= currentCode) return "APK di rilis (build $code) tidak lebih baru dari yang terpasang (build $currentCode)."
+        if (code <= currentCode) return VerifyResult.NotNewer(code)
         val installed = pm.getPackageInfo(context.packageName, flags)
         val a = signatures(archive)
         val b = signatures(installed)
         if (a.isNotEmpty() && b.isNotEmpty() && a != b) {
-            return "APK ditandatangani dengan kunci berbeda dari aplikasi yang terpasang, jadi Android akan menolak pembaruan. " +
-                "Hapus Animeruu dulu lalu pasang APK baru (riwayat & favorit akan hilang), atau minta rilis yang ditandatangani kunci yang sama."
+            return VerifyResult.Error("APK ditandatangani dengan kunci berbeda dari aplikasi yang terpasang, jadi Android akan menolak pembaruan. " +
+                "Hapus Animeruu dulu lalu pasang APK baru (riwayat & favorit akan hilang), atau minta rilis yang ditandatangani kunci yang sama.")
         }
-        return null
+        return VerifyResult.Ok
     }
 
     private fun signatures(p: PackageInfo): Set<String> {
