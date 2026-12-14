@@ -107,6 +107,15 @@ class UpdateManager(
 
     private fun apkFile(r: ReleaseInfo) = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "animeruu-${r.version}.apk")
 
+    /** Bersihkan rilis tersimpan + file-nya tanpa menyentuh unduhan lain. */
+    private fun clearSavedRelease() {
+        val s = savedRelease ?: return
+        clearDownload(deleteFile = false)
+        apkFile(s).delete()
+        savedRelease = null
+        cancelReadyNotification()
+    }
+
     /** versionCode di dalam berkas APK (null bila belum ada/tidak terbaca). */
     private fun archiveCode(file: File): Long? = runCatching {
         val info = context.packageManager.getPackageArchiveInfo(file.path, 0) ?: return null
@@ -124,30 +133,32 @@ class UpdateManager(
             prefs.edit { remove("installing_version") }
         }
         if (saved == null) return
-        val file = apkFile(saved)
-        val code = if (file.exists()) archiveCode(file) else null
-        val isCi = UpdatePolicy.isCiBuild(currentVersion)
-        // Build CI tanpa file/versi code tidak boleh memulihkan rilis stable yang semver-nya lebih
-        // tinggi tetapi code-nya belum terbukti lebih baru.
-        val decision = if (isCi && code == null) {
-            UpdateDecision.UP_TO_DATE
-        } else {
-            UpdatePolicy.decide(currentVersion, currentCode, saved.version, code, manual = true)
+        // Unduhan yang masih berjalan harus dilanjutkan lebih dulu, termasuk build CI.
+        // (versionCode belum bisa dibaca dari file parsial; putuskan setelah verify.)
+        if (downloadId >= 0) {
+            resumeTracking(saved)
+            return
         }
+        val file = apkFile(saved)
+        if (UpdatePolicy.isCiBuild(currentVersion)) {
+            // Build CI tidak menawarkan pembaruan dalam aplikasi; bersihkan rilis tersimpan.
+            clearSavedRelease()
+            _state.value = UpdateState.UpToDate(lastCheck, UpdatePolicy.CI_NOTE)
+            return
+        }
+        val code = if (file.exists()) archiveCode(file) else null
+        val decision = UpdatePolicy.decide(currentVersion, currentCode, saved.version, code, manual = true)
         if (decision != UpdateDecision.OFFER) {
-            clearDownload(deleteFile = false)
-            file.delete()
-            savedRelease = null
-            val note = when {
-                isCi && code == null -> UpdatePolicy.CI_NOTE
-                code != null -> UpdatePolicy.notNewerNote(currentCode, saved.version, code)
+            val note = when (decision) {
+                UpdateDecision.DOWNGRADE -> UpdatePolicy.downgradeNote(currentVersion, saved.version, code)
+                UpdateDecision.NOT_NEWER -> UpdatePolicy.notNewerNote(currentCode, saved.version, code)
                 else -> null
             }
+            clearSavedRelease()
             _state.value = UpdateState.UpToDate(lastCheck, note)
             return
         }
         when {
-            downloadId >= 0 -> resumeTracking(saved)
             file.exists() -> scope.launch { verifyAndReady(saved) }
             else -> _state.value = UpdateState.Available(saved)
         }
@@ -178,14 +189,21 @@ class UpdateManager(
                 )
                 when {
                     r == null -> UpdateState.UpToDate(lastCheck, "Belum ada rilis yang berisi APK")
-                    decision == UpdateDecision.UP_TO_DATE -> UpdateState.UpToDate(
-                        lastCheck,
-                        if (UpdatePolicy.isCiBuild(currentVersion) && !manual) UpdatePolicy.CI_NOTE else null,
-                    )
-                    decision == UpdateDecision.NOT_NEWER -> UpdateState.UpToDate(
-                        lastCheck,
-                        UpdatePolicy.notNewerNote(currentCode, r.version, null),
-                    )
+                    decision == UpdateDecision.UP_TO_DATE -> {
+                        clearSavedRelease()
+                        UpdateState.UpToDate(
+                            lastCheck,
+                            if (UpdatePolicy.isCiBuild(currentVersion)) UpdatePolicy.CI_NOTE else null,
+                        )
+                    }
+                    decision == UpdateDecision.NOT_NEWER -> {
+                        clearSavedRelease()
+                        UpdateState.UpToDate(lastCheck, UpdatePolicy.notNewerNote(currentCode, r.version, null))
+                    }
+                    decision == UpdateDecision.DOWNGRADE -> {
+                        clearSavedRelease()
+                        UpdateState.UpToDate(lastCheck, UpdatePolicy.downgradeNote(currentVersion, r.version, null))
+                    }
                     else -> {
                         val old = savedRelease
                         if (old != null && old.version != r.version) clearDownload(deleteFile = true)
@@ -335,14 +353,20 @@ class UpdateManager(
     private suspend fun verifyAndReady(r: ReleaseInfo) {
         _state.value = UpdateState.Verifying(r)
         val file = apkFile(r)
+        if (UpdatePolicy.isCiBuild(currentVersion)) {
+            // Build CI tidak memasang pembaruan dari updater dalam aplikasi. Unduhan yang
+            // terlanjur berjalan (mis. dari versi lama) diselesaikan/diputuskan di sini.
+            lastCheck = System.currentTimeMillis()
+            clearSavedRelease()
+            _state.value = UpdateState.UpToDate(lastCheck, UpdatePolicy.CI_NOTE)
+            return
+        }
         when (val result = withContext(Dispatchers.IO) { verify(file, r) }) {
             VerifyResult.Ok -> _state.value = UpdateState.Ready(r)
             is VerifyResult.NotNewer -> {
                 // Rilis jelas tidak lebih baru: jangan Failed/retry, bersihkan dan tampilkan status jujur.
                 lastCheck = System.currentTimeMillis()
-                clearDownload(deleteFile = false)
-                file.delete()
-                savedRelease = null
+                clearSavedRelease()
                 _state.value = UpdateState.UpToDate(
                     lastCheck,
                     UpdatePolicy.notNewerNote(currentCode, r.version, result.code),

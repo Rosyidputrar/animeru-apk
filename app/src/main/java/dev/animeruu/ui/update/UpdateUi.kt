@@ -121,7 +121,8 @@ private fun UpdateAction(s: UpdateState, m: UpdateManager, modifier: Modifier = 
             is UpdateState.Installing -> Busy("Membuka installer Android…")
             is UpdateState.Checking -> Busy("Memeriksa pembaruan…")
             is UpdateState.Failed -> PrimaryButton(
-                if (s.retryDownload) "Unduh ulang" else "Coba lagi",
+                if (s.retryDownload && s.release != null) "Unduh ulang"
+                else if (s.release == null) "Periksa lagi" else "Coba lagi",
                 { if (s.retryDownload && s.release != null) m.download() else m.check(manual = true) },
                 Modifier.fillMaxWidth(), icon = Icons.Rounded.Refresh,
             )
@@ -149,6 +150,10 @@ private fun StatusLine(s: UpdateState, m: UpdateManager) {
         is UpdateState.Failed -> Triple(Icons.Rounded.ErrorOutline, Palette.Danger, s.message)
         is UpdateState.Idle -> Triple(Icons.Rounded.Refresh, Palette.TextFaint, "Terakhir dicek ${ago(m.lastCheck)}")
         is UpdateState.Checking -> return
+        is UpdateState.Ready -> Triple(Icons.Rounded.CheckCircle, Palette.Success, "Siap dipasang")
+        is UpdateState.Installing -> Triple(Icons.Rounded.InstallMobile, Palette.Accent, "Memasang pembaruan…")
+        is UpdateState.Downloading -> Triple(Icons.Rounded.Download, Palette.Accent, "Mengunduh pembaruan…")
+        is UpdateState.Verifying -> Triple(Icons.Rounded.Security, Palette.Accent, "Memeriksa berkas…")
         else -> {
             val r = release(s) ?: return
             Triple(Icons.Rounded.NewReleases, Palette.Accent, "Versi ${r.version} tersedia${r.sizeBytes.takeIf { it > 0 }?.let { " · ${mb(it)}" } ?: ""}")
@@ -249,32 +254,45 @@ fun UpdateSheetHost(m: UpdateManager, allowAutoShow: Boolean) {
     ModalBottomSheet(
         onDismissRequest = {
             open = false
-            release(s)?.let { if (s is UpdateState.Available) m.dismiss(it.version) }
+            release(s)?.let { if (s is UpdateState.Available || s is UpdateState.Ready) m.dismiss(it.version) }
         },
         sheetState = sheet, containerColor = Palette.Surface,
     ) {
         val r = release(s)
+        val ci = dev.animeruu.update.UpdatePolicy.isCiBuild(m.currentVersion)
         Column(Modifier.padding(horizontal = 22.dp).navigationBarsPadding().padding(bottom = 18.dp)) {
-            Header(Icons.Rounded.NewReleases, if (r != null) "Pembaruan tersedia" else "Pembaruan")
+            Header(Icons.Rounded.NewReleases, sheetTitle(s))
             Spacer(Modifier.height(4.dp))
             Text(
-                if (r != null) "${m.currentVersion}  →  ${r.version}${r.sizeBytes.takeIf { it > 0 }?.let { "  ·  ${mb(it)}" } ?: ""}" else "Animeruu ${m.currentVersion}",
+                if (r != null) "${m.currentVersion}${if (ci) " · Build CI" else ""}  →  ${r.version}${r.sizeBytes.takeIf { it > 0 }?.let { "  ·  ${mb(it)}" } ?: ""}"
+                else "Animeruu ${m.currentVersion}${if (ci) " · Build CI" else ""}",
                 style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim,
             )
             Spacer(Modifier.height(16.dp))
             if (r != null && s !is UpdateState.Failed) { Notes(r, maxHeight = 220); Spacer(Modifier.height(16.dp)) }
             if (s is UpdateState.Failed || s is UpdateState.UpToDate) { StatusLine(s, m); Spacer(Modifier.height(12.dp)) }
             UpdateAction(s, m)
-            if (s is UpdateState.Available) {
+            if ((s is UpdateState.Available || s is UpdateState.Ready) && r != null) {
                 Text(
                     "Nanti saja", style = MaterialTheme.typography.labelLarge, color = Palette.TextDim, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp).springClick {
-                        m.dismiss(r!!.version); open = false
+                        m.dismiss(r.version); open = false
                     }.padding(8.dp),
                 )
             }
         }
     }
+}
+
+private fun sheetTitle(s: UpdateState): String = when (s) {
+    is UpdateState.Available -> "Pembaruan tersedia"
+    is UpdateState.Downloading -> "Mengunduh pembaruan"
+    is UpdateState.Verifying -> "Memeriksa berkas"
+    is UpdateState.Ready -> "Siap dipasang"
+    is UpdateState.NeedsPermission -> "Izin diperlukan"
+    is UpdateState.Installing -> "Memasang pembaruan"
+    is UpdateState.Failed -> "Pembaruan gagal"
+    else -> "Pembaruan"
 }
 
 @Composable

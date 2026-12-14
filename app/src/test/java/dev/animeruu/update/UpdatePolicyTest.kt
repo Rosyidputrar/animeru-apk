@@ -5,22 +5,18 @@ import org.junit.Test
 
 class UpdatePolicyTest {
 
-    @Test fun ciBuildNeverAutoOffersStableReleaseBySemver() {
+    @Test fun ciBuildNeverOffersAutoOrManual() {
         assertEquals(
             UpdateDecision.UP_TO_DATE,
             UpdatePolicy.decide("1.0.0-ci.20", 20, "2.1.0", null, manual = false),
         )
         assertEquals(
             UpdateDecision.UP_TO_DATE,
-            UpdatePolicy.decide("1.0.0-beta.2", 9, "2.0.0", null, manual = false),
-        )
-    }
-
-    @Test fun ciBuildManualIsNotNewerWhenReleaseCodeIsLower() {
-        // Skenario screenshot: build CI 20 vs rilis 2.1.0 build 18.
-        assertEquals(
-            UpdateDecision.NOT_NEWER,
             UpdatePolicy.decide("1.0.0-ci.20", 20, "2.1.0", 18, manual = true),
+        )
+        assertEquals(
+            UpdateDecision.UP_TO_DATE,
+            UpdatePolicy.decide("1.0.0-beta.2", 9, "2.0.0", null, manual = true),
         )
     }
 
@@ -59,10 +55,17 @@ class UpdatePolicyTest {
         )
     }
 
-    @Test fun releaseWithHigherCodeIsOfferedEvenIfSemverIsLower() {
+    @Test fun higherCodeButLowerSemverIsDowngradeNotOffer() {
+        assertEquals(
+            UpdateDecision.DOWNGRADE,
+            UpdatePolicy.decide("2.1.0", 18, "2.0.0", 25, manual = true),
+        )
+    }
+
+    @Test fun higherCodeWithUnreadableSemverIsStillOffered() {
         assertEquals(
             UpdateDecision.OFFER,
-            UpdatePolicy.decide("2.1.0", 18, "2.0.0", 25, manual = true),
+            UpdatePolicy.decide("2.1.0", 18, "release-2.2.0", 25, manual = true),
         )
     }
 
