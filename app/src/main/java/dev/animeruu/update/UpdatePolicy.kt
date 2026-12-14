@@ -59,6 +59,10 @@ object UpdatePolicy {
         "Versi terpasang (build $currentCode) lebih baru dari rilis ${remoteVersion ?: "?"}" +
             (remoteCode?.let { " (build $it)" } ?: "") + "."
 
+    /** Keputusan saat APK sudah dibaca (versionName + versionCode diketahui). */
+    fun verifyDecision(currentVersion: String, currentCode: Long, remoteVersion: String?, remoteCode: Long?): UpdateDecision =
+        decide(currentVersion, currentCode, remoteVersion, remoteCode, manual = true)
+
     fun downgradeNote(currentVersion: String, remoteVersion: String?, remoteCode: Long?): String =
         "Rilis ${remoteVersion ?: "?"}${remoteCode?.let { " (build $it)" } ?: ""} lebih lama dari versi " +
             "terpasang $currentVersion; tidak ditawarkan."

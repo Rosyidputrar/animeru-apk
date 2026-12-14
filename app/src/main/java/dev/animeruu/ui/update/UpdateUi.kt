@@ -69,6 +69,9 @@ import java.util.Locale
 
 private fun mb(bytes: Long) = if (bytes <= 0) "" else "%.1f MB".format(Locale("in", "ID"), bytes / 1_048_576.0)
 
+private fun versionLabel(r: ReleaseInfo): String =
+    r.version + (r.versionCode?.let { " (build $it)" } ?: "")
+
 private fun ago(ts: Long): String {
     if (ts <= 0) return "belum pernah"
     val m = (System.currentTimeMillis() - ts) / 60_000
@@ -92,7 +95,7 @@ private fun UpdateAction(s: UpdateState, m: UpdateManager, modifier: Modifier = 
         label = "upd",
     ) { _ ->
         when (s) {
-            is UpdateState.Available -> PrimaryButton("Unduh ${s.release.version} · ${mb(s.release.sizeBytes)}", m::download, Modifier.fillMaxWidth(), icon = Icons.Rounded.Download)
+            is UpdateState.Available -> PrimaryButton("Unduh ${versionLabel(s.release)} · ${mb(s.release.sizeBytes)}", m::download, Modifier.fillMaxWidth(), icon = Icons.Rounded.Download)
             is UpdateState.Downloading -> Column(Modifier.fillMaxWidth()) {
                 val p by animateFloatAsState(s.progress, Motion.snappy(), label = "p")
                 Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Palette.SurfaceHigher)) {
@@ -109,7 +112,7 @@ private fun UpdateAction(s: UpdateState, m: UpdateManager, modifier: Modifier = 
                 Text("Boleh keluar dari aplikasi — unduhan lanjut di latar.", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
             }
             is UpdateState.Verifying -> Busy("Memeriksa keaslian berkas…")
-            is UpdateState.Ready -> PrimaryButton("Pasang ${s.release.version} sekarang", ::install, Modifier.fillMaxWidth(), icon = Icons.Rounded.InstallMobile)
+            is UpdateState.Ready -> PrimaryButton("Pasang ${versionLabel(s.release)} sekarang", ::install, Modifier.fillMaxWidth(), icon = Icons.Rounded.InstallMobile)
             is UpdateState.NeedsPermission -> Column {
                 Text(
                     "Izinkan Animeruu memasang aplikasi, lalu kembali — pemasangan berlanjut otomatis.",
@@ -120,12 +123,25 @@ private fun UpdateAction(s: UpdateState, m: UpdateManager, modifier: Modifier = 
             }
             is UpdateState.Installing -> Busy("Membuka installer Android…")
             is UpdateState.Checking -> Busy("Memeriksa pembaruan…")
-            is UpdateState.Failed -> PrimaryButton(
-                if (s.retryDownload && s.release != null) "Unduh ulang"
-                else if (s.release == null) "Periksa lagi" else "Coba lagi",
-                { if (s.retryDownload && s.release != null) m.download() else m.check(manual = true) },
-                Modifier.fillMaxWidth(), icon = Icons.Rounded.Refresh,
-            )
+            is UpdateState.Failed -> {
+                val retryInstall = s.retryInstall && s.release != null
+                PrimaryButton(
+                    when {
+                        retryInstall -> "Pasang lagi"
+                        s.retryDownload && s.release != null -> "Unduh ulang"
+                        s.release == null -> "Periksa lagi"
+                        else -> "Coba lagi"
+                    },
+                    {
+                        when {
+                            retryInstall -> install()
+                            s.retryDownload && s.release != null -> m.download()
+                            else -> m.check(manual = true)
+                        }
+                    },
+                    Modifier.fillMaxWidth(), icon = Icons.Rounded.Refresh,
+                )
+            }
             else -> PrimaryButton(
                 "Periksa pembaruan", { m.check(manual = true) }, Modifier.fillMaxWidth(), icon = Icons.Rounded.Refresh,
                 brush = SolidColor(Palette.SurfaceHigher),
@@ -154,9 +170,10 @@ private fun StatusLine(s: UpdateState, m: UpdateManager) {
         is UpdateState.Installing -> Triple(Icons.Rounded.InstallMobile, Palette.Accent, "Memasang pembaruan…")
         is UpdateState.Downloading -> Triple(Icons.Rounded.Download, Palette.Accent, "Mengunduh pembaruan…")
         is UpdateState.Verifying -> Triple(Icons.Rounded.Security, Palette.Accent, "Memeriksa berkas…")
+        is UpdateState.NeedsPermission -> Triple(Icons.Rounded.Security, Palette.Warning, "Izin pemasangan diperlukan")
         else -> {
             val r = release(s) ?: return
-            Triple(Icons.Rounded.NewReleases, Palette.Accent, "Versi ${r.version} tersedia${r.sizeBytes.takeIf { it > 0 }?.let { " · ${mb(it)}" } ?: ""}")
+            Triple(Icons.Rounded.NewReleases, Palette.Accent, "Versi ${versionLabel(r)} tersedia${r.sizeBytes.takeIf { it > 0 }?.let { " · ${mb(it)}" } ?: ""}")
         }
     }
     Row(verticalAlignment = Alignment.Top) {
@@ -264,7 +281,7 @@ fun UpdateSheetHost(m: UpdateManager, allowAutoShow: Boolean) {
             Header(Icons.Rounded.NewReleases, sheetTitle(s))
             Spacer(Modifier.height(4.dp))
             Text(
-                if (r != null) "${m.currentVersion}${if (ci) " · Build CI" else ""}  →  ${r.version}${r.sizeBytes.takeIf { it > 0 }?.let { "  ·  ${mb(it)}" } ?: ""}"
+                if (r != null) "${m.currentVersion}${if (ci) " · Build CI" else ""}  →  ${versionLabel(r)}${r.sizeBytes.takeIf { it > 0 }?.let { "  ·  ${mb(it)}" } ?: ""}"
                 else "Animeruu ${m.currentVersion}${if (ci) " · Build CI" else ""}",
                 style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim,
             )

@@ -60,6 +60,21 @@ class UpdatePolicyTest {
             UpdateDecision.DOWNGRADE,
             UpdatePolicy.decide("2.1.0", 18, "2.0.0", 25, manual = true),
         )
+        assertEquals(
+            UpdateDecision.DOWNGRADE,
+            UpdatePolicy.verifyDecision("2.1.0", 18, "2.0.0", 25),
+        )
+    }
+
+    @Test fun verifyDecisionTreatsLowerOrEqualCodeAsNotNewer() {
+        assertEquals(
+            UpdateDecision.NOT_NEWER,
+            UpdatePolicy.verifyDecision("2.1.0", 20, "2.2.0", 18),
+        )
+        assertEquals(
+            UpdateDecision.OFFER,
+            UpdatePolicy.verifyDecision("2.1.0", 18, "2.2.0", 25),
+        )
     }
 
     @Test fun higherCodeWithUnreadableSemverIsStillOffered() {
