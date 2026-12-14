@@ -347,14 +347,6 @@ private fun VideoBox(
             return@Box
         }
 
-        // Status bar tetap terbaca saat kontrol tersembunyi (frame video bisa terang).
-        if (!visible) {
-            Box(
-                Modifier.fillMaxWidth().height(72.dp)
-                    .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.62f), 1f to Color.Transparent))
-            )
-        }
-
         // Zona gestur: ketuk = tampil/sembunyi, ketuk dua kali kiri/kanan = ±10 dtk,
         // tahan = 2×, geser vertikal (layar penuh) = kecerahan kiri / volume kanan.
         fun seekBy(delta: Long) { p.seekTo((p.currentPosition + delta).coerceIn(0, p.duration.coerceAtLeast(0))); interact++ }
