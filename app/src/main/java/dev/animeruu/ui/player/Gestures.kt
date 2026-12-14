@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -384,7 +385,10 @@ fun LockLayer(onUnlock: () -> Unit, hint: Int) {
             }
         }
     ) {
-        Column(Modifier.align(Alignment.CenterStart).padding(start = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.align(Alignment.CenterStart).displayCutoutPadding().padding(start = 36.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Box(
                 Modifier.size(56.dp).springClick(pressedScale = 0.85f, haptic = true, contentDescription = "Buka kunci layar", onClick = onUnlock)
                     .clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).border(0.5.dp, Color.White.copy(alpha = 0.25f), CircleShape),

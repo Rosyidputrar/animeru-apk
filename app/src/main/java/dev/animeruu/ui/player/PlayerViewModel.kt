@@ -249,11 +249,10 @@ class PlayerViewModel(
         .setCallback(object : MediaSession.Callback {
             override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                 // Tolak aplikasi pihak ketiga: metadata tontonan tidak boleh bocor dan
-                // playback tidak boleh dikendalikan dari luar.
-                val trusted = controller.isTrusted ||
-                    controller.packageName == app.packageName ||
-                    controller.packageName == "android"
-                if (!trusted) return MediaSession.ConnectionResult.reject()
+                // playback tidak boleh dikendalikan dari luar. Cek uid, bukan packageName.
+                if (!dev.animeruu.playback.MediaSessionTrust.allows(controller)) {
+                    return MediaSession.ConnectionResult.reject()
+                }
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(
                         MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()

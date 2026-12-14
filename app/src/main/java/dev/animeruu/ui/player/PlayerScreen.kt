@@ -480,7 +480,9 @@ private fun VideoBox(
         // Lanskap: "Lewati intro" tampil walau kontrol tersembunyi, di atas kolom kontrol
         // (48+48+padding 18×2 = 132 dp). Di potret, chip dipindah ke InfoPanel di bawah video
         // agar tidak menabrak baris transport tengah pada video 16:9 yang pendek.
-        val introSpot = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 132.dp)
+        val introSpot = Modifier.align(Alignment.BottomEnd)
+            .displayCutoutPadding()
+            .padding(end = 28.dp, bottom = 132.dp)
         if (fullscreen && vm.phase == PlayerPhase.Playing && vm.introMode != IntroMode.OFF && !locked) {
             if (!vm.introSkipped) {
                 val r = vm.intro

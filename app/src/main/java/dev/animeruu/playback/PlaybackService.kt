@@ -41,10 +41,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        // Hanya aplikasi ini dan controller sistem (notifikasi, lockscreen, Bluetooth)
-        // yang boleh membaca/mengontrol session.
-        val trusted = controllerInfo.isTrusted || controllerInfo.packageName == packageName
-        return if (trusted) PlaybackSessions.current else null
+        // Hanya aplikasi ini, sistem, dan legacy controller Android (headset/Bluetooth)
+        // yang boleh membaca/mengontrol session. packageName tidak dipakai sebagai bukti.
+        return if (MediaSessionTrust.allows(controllerInfo)) PlaybackSessions.current else null
     }
 
     override fun onTaskRemoved(rootIntent: android.content.Intent?) {

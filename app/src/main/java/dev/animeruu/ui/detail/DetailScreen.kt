@@ -541,7 +541,7 @@ private fun OrderToggle(order: EpisodeOrder, enabled: Boolean, onChange: (Episod
         Row(Modifier.fillMaxSize().selectableGroup()) {
             // Pada font besar, "Dari awal" tidak muat di setengah lebar; pakai label pendek
             // agar tidak terpotong di tengah kata.
-            val compact = LocalDensity.current.fontScale >= 1.5f
+            val compact = LocalDensity.current.fontScale >= 1.3f
             listOf(
                 EpisodeOrder.NEWEST to if (compact) "Baru" else "Terbaru",
                 EpisodeOrder.OLDEST to if (compact) "Awal" else "Dari awal",
