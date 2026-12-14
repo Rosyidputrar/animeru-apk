@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -396,7 +397,9 @@ private fun VideoBox(
                         )
                 )
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = if (fullscreen) 28.dp else 8.dp, vertical = if (fullscreen) 16.dp else 6.dp)
+                    Modifier.fillMaxWidth()
+                        .then(if (fullscreen) Modifier.displayCutoutPadding() else Modifier)
+                        .padding(horizontal = if (fullscreen) 28.dp else 8.dp, vertical = if (fullscreen) 16.dp else 6.dp)
                         .onGloballyPositioned { topRowPx = it.size.height },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -437,7 +440,11 @@ private fun VideoBox(
                     }
                     StepButton(forward = true, stepSec = stepSec) { seekBy(seekStepMs) }
                 }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = if (fullscreen) 28.dp else 12.dp, vertical = if (fullscreen) 18.dp else 4.dp)) {
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .then(if (fullscreen) Modifier.displayCutoutPadding() else Modifier)
+                        .padding(horizontal = if (fullscreen) 28.dp else 12.dp, vertical = if (fullscreen) 18.dp else 4.dp)
+                ) {
                     // Rentang intro seri ini ditandai di seek bar (kuning) bila sudah disimpan.
                     val introMark = vm.intro?.takeIf { vm.introMode != IntroMode.OFF && duration > 0 && it.startMs < duration }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -454,16 +461,20 @@ private fun VideoBox(
                                 modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Warning).padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
-                        Spacer(Modifier.width(6.dp))
-                        if (vm.stream?.prev != null) {
-                            EpisodeNavChip(Icons.Rounded.SkipPrevious, "Sebelumnya", vm::playPrev)
-                            Spacer(Modifier.width(4.dp))
+                        // Portrait: chip prev/next dipindah ke InfoPanel di bawah video.
+                        // Di 360 dp / font 200% chip berlabel menabrak tombol play.
+                        if (fullscreen) {
+                            Spacer(Modifier.width(6.dp))
+                            if (vm.stream?.prev != null) {
+                                EpisodeNavChip(Icons.Rounded.SkipPrevious, "Sebelumnya", vm::playPrev)
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            if (vm.stream?.next != null) {
+                                EpisodeNavChip(Icons.Rounded.SkipNext, "Berikutnya", vm::playNext)
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            CtrlIcon(Icons.Rounded.FullscreenExit, "Keluar layar penuh", onFullscreen)
                         }
-                        if (vm.stream?.next != null) {
-                            EpisodeNavChip(Icons.Rounded.SkipNext, "Berikutnya", vm::playNext)
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        if (fullscreen) CtrlIcon(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Keluar layar penuh", onFullscreen)
                     }
                     SeekBar(
                         position = position, duration = duration, buffered = buffered, intro = introMark,
@@ -844,6 +855,9 @@ private fun InfoPanel(vm: PlayerViewModel, onSettings: () -> Unit) {
 /** Tombol navigasi episode di panel info (potret): nonaktif di ujung daftar. */
 @Composable
 private fun EpisodeNavButton(icon: ImageVector, label: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    // Di font besar label satu kata ("Sebelumnya") pecah di tengah. Ikon + a11y
+    // description lebih baik daripada teks terpotong.
+    val compact = LocalDensity.current.fontScale >= 1.5f
     Row(
         modifier
             .heightIn(min = 48.dp)
@@ -851,14 +865,16 @@ private fun EpisodeNavButton(icon: ImageVector, label: String, enabled: Boolean,
             .background(Palette.SurfaceHigh)
             .border(0.5.dp, Palette.Stroke, RoundedCornerShape(12.dp))
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .springClick(haptic = true, enabled = enabled, onClick = onClick)
+            .springClick(haptic = true, enabled = enabled, contentDescription = if (compact) label else null, onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         Icon(icon, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Text)
+        if (!compact) {
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Text, maxLines = 1)
+        }
     }
 }
 
